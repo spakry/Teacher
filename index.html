@@ -64,6 +64,9 @@
       border-bottom-left-radius: 6px;
     }
 
+    .msg.typing { color: #a0a0a0; }
+    .msg.error { color: #b42318; border-color: #f3c9c4; }
+
     /* Input bar */
     .composer-wrap {
       padding: 12px 16px 24px;
@@ -164,11 +167,22 @@
       el.textContent = text;
       thread.appendChild(el);
       messages.scrollTop = messages.scrollHeight;
+      return el;
     }
 
-    // Placeholder reply — swap this out for a real backend call.
+    // Keeps the conversation going across messages.
+    let sessionId = null;
+
     async function getReply(text) {
-      return "You said: " + text;
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, sessionId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      sessionId = data.sessionId;
+      return data.reply;
     }
 
     form.addEventListener("submit", async (e) => {
@@ -178,8 +192,19 @@
       addMessage(text, "user");
       input.value = "";
       autoResize();
-      const reply = await getReply(text);
-      addMessage(reply, "bot");
+      input.disabled = true;
+      const typing = addMessage("…", "bot typing");
+      try {
+        typing.textContent = await getReply(text);
+      } catch (err) {
+        typing.textContent = "Error: " + err.message;
+        typing.classList.add("error");
+      } finally {
+        typing.classList.remove("typing");
+        input.disabled = false;
+        input.focus();
+        messages.scrollTop = messages.scrollHeight;
+      }
     });
 
     // Enter sends, Shift+Enter adds a new line
