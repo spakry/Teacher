@@ -3,6 +3,11 @@
 // logged in to on this machine. No API key is needed.
 //
 //   node server.js        then open http://localhost:3000
+//
+// Each message goes through two steps:
+//   1. Check (check.md): is the question precise? If not, reply with clarifying questions.
+//   2. Answer (prompt.md): only runs once the question is precise.
+// Both files are re-read on every message, so you can edit them while it runs.
 
 const http = require("http");
 const fs = require("fs");
@@ -12,20 +17,29 @@ const { spawn } = require("child_process");
 const PORT = process.env.PORT || 3000;
 const HOST = "127.0.0.1"; // local only: anyone reaching this server spends your account
 
-const SYSTEM_PROMPT =
-  "You are a patient, friendly teacher. Explain things clearly, step by step, " +
-  "and check the student's understanding. Keep answers concise unless asked for more.";
+const CHECK_SCHEMA = JSON.stringify({
+  type: "object",
+  properties: {
+    precise: { type: "boolean" },
+    questions: { type: "string" },
+  },
+  required: ["precise", "questions"],
+  additionalProperties: false,
+});
 
-function askClaude(message, sessionId) {
+const readPrompt = (name) => fs.readFileSync(path.join(__dirname, name), "utf8");
+
+// Runs one `claude -p` call and returns its parsed JSON result.
+function runClaude(input, systemPrompt, extraArgs = []) {
   return new Promise((resolve, reject) => {
     const args = [
       "-p",
       "--output-format", "json",
-      "--tools", "",               // chat only: no file, shell or web access
-      "--append-system-prompt", SYSTEM_PROMPT,
+      "--tools", "",                 // chat only: no file, shell or web access
+      "--no-session-persistence",    // the conversation is sent in full each time
+      "--append-system-prompt", systemPrompt,
+      ...extraArgs,
     ];
-    if (sessionId) args.push("--resume", sessionId);
-
     const child = spawn("claude", args, { cwd: __dirname });
     let out = "";
     let err = "";
@@ -33,19 +47,48 @@ function askClaude(message, sessionId) {
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (e) => reject(new Error("Could not start `claude`: " + e.message)));
     child.on("close", (code) => {
+      let data;
       try {
-        const data = JSON.parse(out);
-        if (data.is_error) return reject(new Error(data.result || "Claude returned an error"));
-        resolve({ reply: data.result, sessionId: data.session_id });
+        data = JSON.parse(out);
       } catch {
-        reject(new Error(err.trim() || out.trim() || "claude exited with code " + code));
+        return reject(new Error(err.trim() || out.trim() || "claude exited with code " + code));
       }
+      if (data.is_error) return reject(new Error(data.result || "Claude returned an error"));
+      resolve(data);
     });
-    child.stdin.end(message); // prompt goes in on stdin
+    child.stdin.end(input); // prompt goes in on stdin
   });
 }
 
-const server = http.createServer(async (req, res) => {
+// Turns the chat history into a plain transcript for Claude to read.
+function transcript(history, message) {
+  const lines = history.map((m) => `${m.role === "user" ? "Student" : "Teacher"}: ${m.text}`);
+  lines.push(`Student: ${message}`);
+  return "Conversation so far:\n\n" + lines.join("\n\n");
+}
+
+async function handleMessage(history, message) {
+  const convo = transcript(history, message);
+
+  // Step 1: is the question precise enough?
+  const check = await runClaude(
+    convo + "\n\nJudge the student's latest message.",
+    readPrompt("check.md"),
+    ["--json-schema", CHECK_SCHEMA]
+  );
+  const verdict = check.structured_output;
+  if (!verdict) throw new Error("The check step returned no verdict");
+  if (!verdict.precise) return { reply: verdict.questions, clarifying: true };
+
+  // Step 2: answer it.
+  const answer = await runClaude(
+    convo + "\n\nReply to the student's latest message.",
+    readPrompt("prompt.md")
+  );
+  return { reply: answer.result, clarifying: false };
+}
+
+const server = http.createServer((req, res) => {
   if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return fs.createReadStream(path.join(__dirname, "index.html")).pipe(res);
@@ -57,13 +100,12 @@ const server = http.createServer(async (req, res) => {
     req.on("end", async () => {
       res.setHeader("Content-Type", "application/json");
       try {
-        const { message, sessionId } = JSON.parse(body || "{}");
-        if (!message || typeof message !== "string") {
+        const { message, history = [] } = JSON.parse(body || "{}");
+        if (!message || typeof message !== "string" || !Array.isArray(history)) {
           res.writeHead(400);
-          return res.end(JSON.stringify({ error: "message is required" }));
+          return res.end(JSON.stringify({ error: "message (string) and history (array) are required" }));
         }
-        const result = await askClaude(message, sessionId);
-        res.end(JSON.stringify(result));
+        res.end(JSON.stringify(await handleMessage(history, message)));
       } catch (e) {
         res.writeHead(500);
         res.end(JSON.stringify({ error: e.message }));

@@ -170,18 +170,18 @@
       return el;
     }
 
-    // Keeps the conversation going across messages.
-    let sessionId = null;
+    // The whole conversation is sent with each message.
+    const history = [];
 
     async function getReply(text) {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, sessionId }),
+        body: JSON.stringify({ message: text, history }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Request failed");
-      sessionId = data.sessionId;
+      history.push({ role: "user", text }, { role: "assistant", text: data.reply });
       return data.reply;
     }
 
