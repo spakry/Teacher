@@ -35,12 +35,34 @@
       gap: 12px;
     }
 
-    .empty {
-      text-align: center;
-      color: #9a9a9a;
+    /* Opening screen: asks for a topic, then fades to "Got it." */
+    .intro {
       margin-top: 30vh;
-      font-size: 15px;
+      text-align: center;
+      font-size: 22px;
     }
+
+    .intro-step { transition: opacity 0.5s; }
+    .intro-step.faded { opacity: 0; }
+
+    .intro .composer {
+      max-width: 420px;
+      margin-top: 20px;
+      align-items: center;
+    }
+
+    #topic {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 16px;
+    }
+
+    [hidden] { display: none !important; }
 
     .msg {
       max-width: 80%;
@@ -107,7 +129,7 @@
 
     #input::placeholder { color: #a8a8a8; }
 
-    #send {
+    .send {
       flex-shrink: 0;
       width: 38px;
       height: 38px;
@@ -122,21 +144,36 @@
       transition: background 0.15s, opacity 0.15s;
     }
 
-    #send:hover:not(:disabled) { background: #000000; }
-    #send:disabled { opacity: 0.25; cursor: default; }
+    .send:hover:not(:disabled) { background: #000000; }
+    .send:disabled { opacity: 0.25; cursor: default; }
   </style>
 </head>
 <body>
   <main id="messages">
     <div class="thread" id="thread">
-      <p class="empty" id="empty">Ask me anything to get started.</p>
+      <div class="intro" id="intro">
+        <form class="intro-step" id="ask" autocomplete="off">
+          <label for="topic">What do you want to learn today?</label>
+          <div class="composer">
+            <input id="topic" type="text" />
+            <button type="submit" class="send" id="topic-send" aria-label="Enter" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="19" x2="12" y2="5"></line>
+                <polyline points="5 12 12 5 19 12"></polyline>
+              </svg>
+            </button>
+          </div>
+        </form>
+        <p class="intro-step faded" id="gotit" role="status" hidden>Got it.</p>
+      </div>
     </div>
   </main>
 
-  <div class="composer-wrap">
+  <div class="composer-wrap" id="composer-wrap" hidden>
     <form class="composer" id="composer" autocomplete="off">
       <textarea id="input" rows="1" placeholder="Type a message..." aria-label="Message"></textarea>
-      <button type="submit" id="send" aria-label="Send" disabled>
+      <button type="submit" class="send" id="send" aria-label="Send" disabled>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="12" y1="19" x2="12" y2="5"></line>
@@ -152,7 +189,12 @@
     const send = document.getElementById("send");
     const thread = document.getElementById("thread");
     const messages = document.getElementById("messages");
-    const empty = document.getElementById("empty");
+    const composerWrap = document.getElementById("composer-wrap");
+    const intro = document.getElementById("intro");
+    const ask = document.getElementById("ask");
+    const topic = document.getElementById("topic");
+    const topicSend = document.getElementById("topic-send");
+    const gotit = document.getElementById("gotit");
 
     function autoResize() {
       input.style.height = "auto";
@@ -161,7 +203,6 @@
     }
 
     function addMessage(text, role) {
-      if (empty) empty.remove();
       const el = document.createElement("div");
       el.className = "msg " + role;
       el.textContent = text;
@@ -171,7 +212,8 @@
     }
 
     // The whole conversation is sent with each message.
-    const history = [];
+    // It starts with the opening question so Claude knows what the topic answers.
+    const history = [{ role: "assistant", text: "What do you want to learn today?" }];
 
     async function getReply(text) {
       const res = await fetch("/api/chat", {
@@ -184,6 +226,41 @@
       history.push({ role: "user", text }, { role: "assistant", text: data.reply });
       return data.reply;
     }
+
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    // Fade out the question and box, show "Got it." for up to 3 seconds, then
+    // switch to the chat, with "…" there if the reply is still on its way.
+    ask.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = topic.value.trim();
+      if (!text || topic.disabled) return;
+      topic.disabled = true;
+      const reply = getReply(text).then(
+        (r) => ({ text: r }),
+        (err) => ({ text: "Error: " + err.message, error: true })
+      );
+      ask.classList.add("faded");
+      await wait(500);
+      ask.hidden = true;
+      gotit.hidden = false;
+      void gotit.offsetWidth; // start from transparent so the fade-in runs
+      gotit.classList.remove("faded");
+      await Promise.all([wait(750), Promise.race([reply, wait(3000)])]);
+      gotit.classList.add("faded");
+      await wait(500);
+      intro.remove();
+      composerWrap.hidden = false;
+      addMessage(text, "user");
+      input.disabled = true;
+      const bubble = addMessage("…", "bot typing");
+      const result = await reply;
+      bubble.textContent = result.text;
+      bubble.className = result.error ? "msg bot error" : "msg bot";
+      input.disabled = false;
+      input.focus();
+      messages.scrollTop = messages.scrollHeight;
+    });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -216,7 +293,10 @@
     });
 
     input.addEventListener("input", autoResize);
-    input.focus();
+    topic.addEventListener("input", () => {
+      topicSend.disabled = topic.value.trim() === "";
+    });
+    topic.focus();
   </script>
 </body>
 </html>
