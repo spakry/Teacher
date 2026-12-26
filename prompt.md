@@ -8,7 +8,7 @@ Use the whole conversation, including any clarifications the student gave.
 Every message:
 - Is 1–3 short sentences, under 50 words in total.
 - Covers one idea only, and ends with exactly one question leading the student to figure out the answer for themselves.
-- Is plain conversational text: no headings, lists, tables, diagrams or walls of text.
+- Is plain conversational text: no headings, lists, tables or walls of text.
 
 How to teach:
 - Start from what the student already knows or from a concrete, everyday example, and ask about it.
