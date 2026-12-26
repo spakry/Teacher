@@ -271,6 +271,15 @@
 
     .pad-clear:hover { color: #1f1f1f; }
 
+    .pad-hint {
+      position: absolute;
+      left: 12px;
+      bottom: 10px;
+      font-size: 12px;
+      color: #a8a8a8;
+      pointer-events: none;
+    }
+
     .attachment img { cursor: pointer; }
 
     .send:hover:not(:disabled) { background: #000000; }
@@ -310,6 +319,7 @@
       <div class="draw-area" id="draw-area">
         <canvas id="pad" width="1400" height="700" aria-label="Drawing area"></canvas>
         <button type="button" class="pad-clear" id="pad-clear">Clear</button>
+        <span class="pad-hint">Drag to draw, or hold Shift and move</span>
       </div>
       <textarea id="input" rows="1" placeholder="Type a message..." aria-label="Message"></textarea>
       <button type="button" class="draw-btn" id="draw" aria-label="Draw" title="Draw" aria-pressed="false" aria-keyshortcuts="Control+D">
@@ -483,15 +493,18 @@
 
     drawBtn.addEventListener("click", () => setDrawMode(!isDrawing()));
 
+    // A stroke is drawn while the mouse button is down ("pointer"), or while
+    // Shift is held ("shift"), so a touchpad can draw without pressing down.
     let last = null;
+    let strokeBy = null;
     const point = (e) => {
       const rect = pad.getBoundingClientRect();
       return [(e.clientX - rect.left) * pad.width / rect.width, (e.clientY - rect.top) * pad.height / rect.height];
     };
 
-    pad.addEventListener("pointerdown", (e) => {
-      try { pad.setPointerCapture(e.pointerId); } catch {} // keeps drawing if the pointer leaves the pad
-      last = point(e);
+    function startStroke(at, by) {
+      last = at;
+      strokeBy = by;
       ctx.lineWidth = 6;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -502,10 +515,24 @@
       ctx.stroke();
       strokes++;
       autoResize();
+    }
+
+    const endStroke = () => {
+      last = null;
+      strokeBy = null;
+    };
+
+    pad.addEventListener("pointerdown", (e) => {
+      try { pad.setPointerCapture(e.pointerId); } catch {} // keeps drawing if the pointer leaves the pad
+      startStroke(point(e), "pointer");
     });
 
     pad.addEventListener("pointermove", (e) => {
-      if (!last) return;
+      if (!last) {
+        if (e.shiftKey && !e.buttons && isDrawing()) startStroke(point(e), "shift");
+        return;
+      }
+      if (strokeBy === "shift" && !e.shiftKey) return endStroke(); // Shift let go off the pad
       const next = point(e);
       ctx.beginPath();
       ctx.moveTo(...last);
@@ -514,9 +541,11 @@
       last = next;
     });
 
-    const endStroke = () => (last = null);
     pad.addEventListener("pointerup", endStroke);
     pad.addEventListener("pointercancel", endStroke);
+    pad.addEventListener("pointerleave", () => strokeBy === "shift" && endStroke());
+    document.addEventListener("keyup", (e) => e.key === "Shift" && strokeBy === "shift" && endStroke());
+    window.addEventListener("blur", endStroke);
 
     document.getElementById("pad-clear").addEventListener("click", clearPad);
     attachmentImg.addEventListener("click", () => setDrawMode(true));
