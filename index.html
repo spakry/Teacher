@@ -106,7 +106,7 @@
       border-radius: 28px;
       background: #ffffff;
       box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
-      transition: border-color 0.15s, box-shadow 0.15s;
+      transition: border-color 0.15s, box-shadow 0.15s, border-radius 0.2s;
     }
 
     .composer:focus-within {
@@ -144,6 +144,135 @@
       transition: background 0.15s, opacity 0.15s;
     }
 
+    /* Draw button, left of the send button */
+    .draw-btn {
+      flex-shrink: 0;
+      width: 38px;
+      height: 38px;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: #6b6b6b;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .draw-btn { position: relative; }
+
+    /* Hotkey hint in the draw button's bottom-left corner */
+    .hotkey {
+      position: absolute;
+      left: 0;
+      bottom: 1px;
+      font-size: 9px;
+      line-height: 1;
+      color: #9a9a9a;
+      pointer-events: none;
+    }
+
+    .draw-btn:hover:not(:disabled) { background: #f1f1f1; color: #1f1f1f; }
+    .draw-btn:disabled { opacity: 0.4; cursor: default; }
+
+    /* Drawing attached to the next message */
+    .attachment {
+      max-width: 720px;
+      margin: 0 auto 8px;
+    }
+
+    .attachment-inner {
+      position: relative;
+      width: fit-content;
+    }
+
+    .attachment img {
+      display: block;
+      height: 72px;
+      border: 1px solid #e2e2e2;
+      border-radius: 10px;
+    }
+
+    .attachment button {
+      position: absolute;
+      top: -8px;
+      right: -8px;
+      width: 22px;
+      height: 22px;
+      border: none;
+      border-radius: 50%;
+      background: #1f1f1f;
+      color: #ffffff;
+      font-size: 14px;
+      line-height: 22px;
+      cursor: pointer;
+    }
+
+    .msg img {
+      display: block;
+      max-width: 100%;
+      border-radius: 10px;
+      background: #ffffff;
+    }
+
+    .msg img + span:not(:empty) { display: block; margin-top: 8px; }
+
+    /* Drawing mode: the message box grows into a rectangle you draw in */
+    .composer.drawing {
+      border-radius: 18px;
+      padding: 8px;
+    }
+
+    .composer.drawing #input { display: none; } /* the text is kept, just hidden */
+
+    .composer.drawing .draw-btn { background: #f1f1f1; color: #1f1f1f; }
+
+    .draw-area {
+      display: none;
+      flex: 1;
+      min-width: 0;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .composer.drawing .draw-area {
+      display: block;
+      animation: grow 0.25s ease-out;
+    }
+
+    @keyframes grow {
+      from { max-height: 38px; }
+      to { max-height: 420px; }
+    }
+
+    #pad {
+      display: block;
+      width: 100%;
+      aspect-ratio: 2 / 1;
+      border-radius: 10px;
+      background: #ffffff;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .pad-clear {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      padding: 4px 12px;
+      border: 1px solid #e2e2e2;
+      border-radius: 14px;
+      background: #ffffff;
+      color: #6b6b6b;
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .pad-clear:hover { color: #1f1f1f; }
+
+    .attachment img { cursor: pointer; }
+
     .send:hover:not(:disabled) { background: #000000; }
     .send:disabled { opacity: 0.25; cursor: default; }
   </style>
@@ -171,8 +300,26 @@
   </main>
 
   <div class="composer-wrap" id="composer-wrap" hidden>
+    <div class="attachment" id="attachment" hidden>
+      <div class="attachment-inner">
+        <img id="attachment-img" alt="Your drawing" title="Edit drawing" />
+        <button type="button" id="attachment-remove" aria-label="Remove drawing">×</button>
+      </div>
+    </div>
     <form class="composer" id="composer" autocomplete="off">
+      <div class="draw-area" id="draw-area">
+        <canvas id="pad" width="1400" height="700" aria-label="Drawing area"></canvas>
+        <button type="button" class="pad-clear" id="pad-clear">Clear</button>
+      </div>
       <textarea id="input" rows="1" placeholder="Type a message..." aria-label="Message"></textarea>
+      <button type="button" class="draw-btn" id="draw" aria-label="Draw" title="Draw" aria-pressed="false" aria-keyshortcuts="Control+D">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h9"></path>
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+        </svg>
+        <span class="hotkey" id="draw-hotkey" aria-hidden="true">Ctrl+D</span>
+      </button>
       <button type="submit" class="send" id="send" aria-label="Send" disabled>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -195,17 +342,27 @@
     const topic = document.getElementById("topic");
     const topicSend = document.getElementById("topic-send");
     const gotit = document.getElementById("gotit");
+    const drawBtn = document.getElementById("draw");
+    const pad = document.getElementById("pad");
+    const attachment = document.getElementById("attachment");
+    const attachmentImg = document.getElementById("attachment-img");
 
     function autoResize() {
       input.style.height = "auto";
       input.style.height = input.scrollHeight + "px";
-      send.disabled = input.value.trim() === "";
+      send.disabled = input.value.trim() === "" && !strokes;
     }
 
-    function addMessage(text, role) {
+    function addMessage(text, role, image) {
       const el = document.createElement("div");
       el.className = "msg " + role;
       el.textContent = text;
+      if (image) {
+        const img = document.createElement("img");
+        img.src = image;
+        img.alt = "Drawing";
+        el.replaceChildren(img, Object.assign(document.createElement("span"), { textContent: text }));
+      }
       thread.appendChild(el);
       messages.scrollTop = messages.scrollHeight;
       return el;
@@ -215,15 +372,15 @@
     // It starts with the opening question so Claude knows what the topic answers.
     const history = [{ role: "assistant", text: "What do you want to learn today?" }];
 
-    async function getReply(text) {
+    async function getReply(text, image) {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, history }),
+        body: JSON.stringify({ message: text, image, history }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Request failed");
-      history.push({ role: "user", text }, { role: "assistant", text: data.reply });
+      history.push({ role: "user", text, image }, { role: "assistant", text: data.reply });
       return data.reply;
     }
 
@@ -265,20 +422,24 @@
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = input.value.trim();
-      if (!text) return;
-      addMessage(text, "user");
+      const image = strokes ? pad.toDataURL("image/png") : null;
+      if ((!text && !image) || input.disabled) return;
+      addMessage(text, "user", image);
       input.value = "";
-      autoResize();
+      clearPad();
+      setDrawMode(false);
       input.disabled = true;
+      drawBtn.disabled = true;
       const typing = addMessage("…", "bot typing");
       try {
-        typing.textContent = await getReply(text);
+        typing.textContent = await getReply(text, image);
       } catch (err) {
         typing.textContent = "Error: " + err.message;
         typing.classList.add("error");
       } finally {
         typing.classList.remove("typing");
         input.disabled = false;
+        drawBtn.disabled = false;
         input.focus();
         messages.scrollTop = messages.scrollHeight;
       }
@@ -293,17 +454,107 @@
     });
 
     input.addEventListener("input", autoResize);
+
+    // Drawing mode: the pencil button or Control+D turns the message box into a
+    // drawing area and back. Draw with a mouse, trackpad, pen or finger. The
+    // drawing stays when you switch back to text, and is sent with the text.
+    const ctx = pad.getContext("2d");
+    let strokes = 0; // how many strokes the current drawing has
+
+    function clearPad() {
+      ctx.fillStyle = "#ffffff"; // a white background, so the PNG isn't transparent
+      ctx.fillRect(0, 0, pad.width, pad.height);
+      strokes = 0;
+      autoResize();
+    }
+
+    const isDrawing = () => form.classList.contains("drawing");
+
+    function setDrawMode(on) {
+      form.classList.toggle("drawing", on);
+      drawBtn.setAttribute("aria-pressed", String(on));
+      // In text mode, a thumbnail above the box shows the drawing will be sent too.
+      attachment.hidden = on || !strokes;
+      if (!on && strokes) attachmentImg.src = pad.toDataURL("image/png");
+      if (!on) input.focus();
+      autoResize();
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    drawBtn.addEventListener("click", () => setDrawMode(!isDrawing()));
+
+    let last = null;
+    const point = (e) => {
+      const rect = pad.getBoundingClientRect();
+      return [(e.clientX - rect.left) * pad.width / rect.width, (e.clientY - rect.top) * pad.height / rect.height];
+    };
+
+    pad.addEventListener("pointerdown", (e) => {
+      try { pad.setPointerCapture(e.pointerId); } catch {} // keeps drawing if the pointer leaves the pad
+      last = point(e);
+      ctx.lineWidth = 6;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#1f1f1f";
+      ctx.beginPath();
+      ctx.moveTo(...last);
+      ctx.lineTo(...last); // a single click leaves a dot
+      ctx.stroke();
+      strokes++;
+      autoResize();
+    });
+
+    pad.addEventListener("pointermove", (e) => {
+      if (!last) return;
+      const next = point(e);
+      ctx.beginPath();
+      ctx.moveTo(...last);
+      ctx.lineTo(...next);
+      ctx.stroke();
+      last = next;
+    });
+
+    const endStroke = () => (last = null);
+    pad.addEventListener("pointerup", endStroke);
+    pad.addEventListener("pointercancel", endStroke);
+
+    document.getElementById("pad-clear").addEventListener("click", clearPad);
+    attachmentImg.addEventListener("click", () => setDrawMode(true));
+    document.getElementById("attachment-remove").addEventListener("click", () => {
+      clearPad();
+      setDrawMode(false);
+    });
+    clearPad();
+
+    // Control+D switches between text and drawing. On a Mac it's the Control key,
+    // not Command. In drawing mode, Escape goes back to text and Enter sends.
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+    if (isMac) document.getElementById("draw-hotkey").textContent = "⌃D";
+    drawBtn.title = "Draw (" + (isMac ? "⌃D" : "Ctrl+D") + ")";
+    document.addEventListener("keydown", (e) => {
+      if (composerWrap.hidden) return;
+      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault(); // also stops the browser's own Ctrl+D, such as bookmarking
+        if (!drawBtn.disabled) drawBtn.click();
+      } else if (isDrawing() && e.key === "Escape") {
+        setDrawMode(false);
+      } else if (isDrawing() && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
     topic.addEventListener("input", () => {
       topicSend.disabled = topic.value.trim() === "";
     });
     topic.focus();
 
-    // For testing: answers the opening question automatically on every load.
+    // For testing: fills in the opening answer on every load; press Enter to send it.
     // Set to "" to turn off.
     const TEST_TOPIC = "Evaporating cloud from toc by goldratt, Walk through an example together so I can understand it.";
     if (TEST_TOPIC) {
       topic.value = TEST_TOPIC;
-      ask.requestSubmit();
+      topicSend.disabled = false;
     }
 
     // Live reload: refresh when a file changes, or when the server comes back

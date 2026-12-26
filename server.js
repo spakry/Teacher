@@ -37,12 +37,15 @@ function teacherPrompt() {
     readPrompt("feedback.md") + "\n</feedback>";
 }
 
-// Runs one `claude -p` call and returns its parsed JSON result.
-function runClaude(input, systemPrompt, extraArgs = []) {
+// Runs one `claude -p` call and returns its result. `content` is a list of
+// message blocks (text and images), sent as one user message.
+function runClaude(content, systemPrompt, extraArgs = []) {
   return new Promise((resolve, reject) => {
     const args = [
       "-p",
-      "--output-format", "json",
+      "--input-format", "stream-json", // lets the message include drawings
+      "--output-format", "stream-json",
+      "--verbose",                     // required by stream-json output
       "--tools", "",                 // chat only: no file, shell or web access
       "--no-session-persistence",    // the conversation is sent in full each time
       "--append-system-prompt", systemPrompt,
@@ -56,31 +59,50 @@ function runClaude(input, systemPrompt, extraArgs = []) {
     child.on("error", (e) => reject(new Error("Could not start `claude`: " + e.message)));
     child.on("close", (code) => {
       let data;
-      try {
-        data = JSON.parse(out);
-      } catch {
-        return reject(new Error(err.trim() || out.trim() || "claude exited with code " + code));
+      for (const line of out.split("\n")) {
+        try {
+          const event = JSON.parse(line);
+          if (event.type === "result") data = event;
+        } catch {}
       }
+      if (!data) return reject(new Error(err.trim() || "claude exited with code " + code));
       if (data.is_error) return reject(new Error(data.result || "Claude returned an error"));
       resolve(data);
     });
-    child.stdin.end(input); // prompt goes in on stdin
+    // The message goes in on stdin.
+    child.stdin.end(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
   });
 }
 
-// Turns the chat history into a plain transcript for Claude to read.
-function transcript(history, message) {
-  const lines = history.map((m) => `${m.role === "user" ? "Student" : "Teacher"}: ${m.text}`);
-  lines.push(`Student: ${message}`);
-  return "Conversation so far:\n\n" + lines.join("\n\n");
+// A drawing from the page, as a PNG data URL.
+const DRAWING = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/;
+
+// Turns the chat into a transcript for Claude to read, with each drawing placed
+// right after the message it came with. Ends with `instruction`.
+function transcript(turns, instruction) {
+  const blocks = [];
+  let text = "Conversation so far:";
+  for (const m of turns) {
+    const who = m.role === "user" ? "Student" : "Teacher";
+    const drawing = m.role === "user" && typeof m.image === "string" && DRAWING.exec(m.image);
+    text += `\n\n${who}: ${m.text || ""}`;
+    if (drawing) {
+      text += (m.text ? "\n" : "") + "(The student sent this drawing:)";
+      blocks.push({ type: "text", text });
+      blocks.push({ type: "image", source: { type: "base64", media_type: "image/png", data: drawing[1] } });
+      text = "";
+    }
+  }
+  blocks.push({ type: "text", text: text + "\n\n" + instruction });
+  return blocks;
 }
 
-async function handleMessage(history, message) {
-  const convo = transcript(history, message);
+async function handleMessage(history, message, image) {
+  const turns = [...history, { role: "user", text: message, image }];
 
   // Step 1: is the question precise enough?
   const check = await runClaude(
-    convo + "\n\nJudge the student's latest message.",
+    transcript(turns, "Judge the student's latest message."),
     readPrompt("check.md"),
     ["--json-schema", CHECK_SCHEMA]
   );
@@ -90,7 +112,7 @@ async function handleMessage(history, message) {
 
   // Step 2: answer it.
   const answer = await runClaude(
-    convo + "\n\nReply to the student's latest message.",
+    transcript(turns, "Reply to the student's latest message."),
     teacherPrompt()
   );
   return { reply: answer.result, clarifying: false };
@@ -126,12 +148,13 @@ const server = http.createServer((req, res) => {
     req.on("end", async () => {
       res.setHeader("Content-Type", "application/json");
       try {
-        const { message, history = [] } = JSON.parse(body || "{}");
-        if (!message || typeof message !== "string" || !Array.isArray(history)) {
+        const { message = "", image, history = [] } = JSON.parse(body || "{}");
+        const hasImage = typeof image === "string" && DRAWING.test(image);
+        if (typeof message !== "string" || !(message.trim() || hasImage) || !Array.isArray(history)) {
           res.writeHead(400);
-          return res.end(JSON.stringify({ error: "message (string) and history (array) are required" }));
+          return res.end(JSON.stringify({ error: "message (string) or image, and history (array), are required" }));
         }
-        res.end(JSON.stringify(await handleMessage(history, message)));
+        res.end(JSON.stringify(await handleMessage(history, message, hasImage ? image : undefined)));
       } catch (e) {
         res.writeHead(500);
         res.end(JSON.stringify({ error: e.message }));
