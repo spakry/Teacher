@@ -229,7 +229,7 @@
 
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    // Fade out the question and box, show "Got it." for up to 3 seconds, then
+    // Fade out the question and box, show "Got it." for up to 1.1 seconds, then
     // switch to the chat, with "…" there if the reply is still on its way.
     ask.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -246,7 +246,7 @@
       gotit.hidden = false;
       void gotit.offsetWidth; // start from transparent so the fade-in runs
       gotit.classList.remove("faded");
-      await Promise.all([wait(750), Promise.race([reply, wait(3000)])]);
+      await Promise.all([wait(280), Promise.race([reply, wait(1125)])]);
       gotit.classList.add("faded");
       await wait(500);
       intro.remove();
@@ -297,6 +297,24 @@
       topicSend.disabled = topic.value.trim() === "";
     });
     topic.focus();
+
+    // For testing: answers the opening question automatically on every load.
+    // Set to "" to turn off.
+    const TEST_TOPIC = "Evaporating cloud from toc by goldratt, Walk through an example together so I can understand it.";
+    if (TEST_TOPIC) {
+      topic.value = TEST_TOPIC;
+      ask.requestSubmit();
+    }
+
+    // Live reload: refresh when a file changes, or when the server comes back
+    // after a restart.
+    const reloads = new EventSource("/reload");
+    let connected = false;
+    reloads.onopen = () => {
+      if (connected) location.reload();
+      connected = true;
+    };
+    reloads.onmessage = () => location.reload();
   </script>
 </body>
 </html>

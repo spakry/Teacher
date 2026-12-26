@@ -7,7 +7,7 @@ A simple chat page that talks to Claude through Claude Code, using the account C
 Needs Node.js and Claude Code installed and logged in (`claude`, then `/login`).
 
 ```
-node server.js
+node --watch server.js
 ```
 
 Open http://localhost:3000.
@@ -21,4 +21,6 @@ Each message goes through two steps:
 1. **Check** (`check.md`): Claude decides whether the question is precise. If it isn't, the student gets a short clarifying question and no answer.
 2. **Answer** (`prompt.md`): runs only once the question is clear. Claude teaches with the Socratic method: short messages, one question at a time.
 
-Edit either file to change the behavior. No restart needed. Each message makes one or two Claude calls.
+`feedback.md` holds feedback on past replies and is added to the Answer instructions.
+
+Edit any of these files to change the behavior. The page reloads by itself when a file changes, which starts a new chat. Each message makes one or two Claude calls.

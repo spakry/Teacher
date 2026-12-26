@@ -2,12 +2,12 @@
 // It runs the `claude` CLI, so replies use whatever account Claude Code is
 // logged in to on this machine. No API key is needed.
 //
-//   node server.js        then open http://localhost:3000
+//   node --watch server.js        then open http://localhost:3000
 //
 // Each message goes through two steps:
 //   1. Check (check.md): is the question precise? If not, reply with clarifying questions.
-//   2. Answer (prompt.md): only runs once the question is precise.
-// Both files are re-read on every message, so you can edit them while it runs.
+//   2. Answer (prompt.md + feedback.md): only runs once the question is precise.
+// These files are re-read on every message, so you can edit them while it runs.
 
 const http = require("http");
 const fs = require("fs");
@@ -28,6 +28,14 @@ const CHECK_SCHEMA = JSON.stringify({
 });
 
 const readPrompt = (name) => fs.readFileSync(path.join(__dirname, name), "utf8");
+
+// The teacher's instructions: prompt.md plus the feedback on past replies.
+function teacherPrompt() {
+  return readPrompt("prompt.md") +
+    "\n\nBelow is feedback on past replies. Do not repeat these mistakes. Apply the lesson behind " +
+    "each one to any topic, and do not reuse the examples in it.\n\n<feedback>\n" +
+    readPrompt("feedback.md") + "\n</feedback>";
+}
 
 // Runs one `claude -p` call and returns its parsed JSON result.
 function runClaude(input, systemPrompt, extraArgs = []) {
@@ -83,12 +91,30 @@ async function handleMessage(history, message) {
   // Step 2: answer it.
   const answer = await runClaude(
     convo + "\n\nReply to the student's latest message.",
-    readPrompt("prompt.md")
+    teacherPrompt()
   );
   return { reply: answer.result, clarifying: false };
 }
 
+// Live reload: open pages listen on /reload and refresh when one of these files
+// changes. Changes to this file are handled by `node --watch`, which restarts it.
+const RELOAD_ON = new Set(["index.html", "check.md", "prompt.md", "feedback.md"]);
+const pages = new Set();
+let reloadTimer;
+fs.watch(__dirname, (_event, file) => {
+  if (!RELOAD_ON.has(file)) return;
+  clearTimeout(reloadTimer); // one save can fire several events
+  reloadTimer = setTimeout(() => pages.forEach((page) => page.write("data: reload\n\n")), 100);
+});
+
 const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/reload") {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    res.write("retry: 500\n\n");
+    pages.add(res);
+    return req.on("close", () => pages.delete(res));
+  }
+
   if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return fs.createReadStream(path.join(__dirname, "index.html")).pipe(res);
