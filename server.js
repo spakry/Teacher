@@ -7,6 +7,7 @@
 // Each message goes through two steps:
 //   1. Check (check.md): is the question precise? If not, reply with clarifying questions.
 //   2. Answer (prompt.md + feedback.md): only runs once the question is precise.
+// While the student draws, each pause gets a live look (watch.md): a short nudge, or nothing.
 // These files are re-read on every message, so you can edit them while it runs.
 
 const http = require("http");
@@ -24,6 +25,13 @@ const CHECK_SCHEMA = JSON.stringify({
     questions: { type: "string" },
   },
   required: ["precise", "questions"],
+  additionalProperties: false,
+});
+
+const WATCH_SCHEMA = JSON.stringify({
+  type: "object",
+  properties: { comment: { type: "string" } },
+  required: ["comment"],
   additionalProperties: false,
 });
 
@@ -118,9 +126,39 @@ async function handleMessage(history, message, image) {
   return { reply: answer.result, clarifying: false };
 }
 
+// Looks at a drawing the student hasn't sent yet. Returns a short nudge, or "".
+async function watchDrawing(history, image, draft, previous) {
+  const turns = [...history, { role: "user", text: draft, image }];
+  const instruction =
+    "The student's latest message is a draft they are still working on and haven't sent." +
+    (previous ? ` Your previous comment on this drawing was: "${previous}"` : "") +
+    "\n\nDecide whether to comment on the drawing now.";
+  const result = await runClaude(transcript(turns, instruction), readPrompt("watch.md"), [
+    "--json-schema", WATCH_SCHEMA,
+  ]);
+  return { comment: (result.structured_output?.comment || "").trim() };
+}
+
+// Reads a JSON request body, then sends the JSON that `handle` returns.
+function jsonRoute(req, res, handle) {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", async () => {
+    res.setHeader("Content-Type", "application/json");
+    try {
+      const result = await handle(JSON.parse(body || "{}"));
+      if (result.status) res.writeHead(result.status);
+      res.end(JSON.stringify(result.body));
+    } catch (e) {
+      res.writeHead(500);
+      res.end(JSON.stringify({ error: e.message }));
+    }
+  });
+}
+
 // Live reload: open pages listen on /reload and refresh when one of these files
 // changes. Changes to this file are handled by `node --watch`, which restarts it.
-const RELOAD_ON = new Set(["index.html", "check.md", "prompt.md", "feedback.md"]);
+const RELOAD_ON = new Set(["index.html", "check.md", "prompt.md", "feedback.md", "watch.md"]);
 const pages = new Set();
 let reloadTimer;
 fs.watch(__dirname, (_event, file) => {
@@ -143,24 +181,22 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === "POST" && req.url === "/api/chat") {
-    let body = "";
-    req.on("data", (d) => (body += d));
-    req.on("end", async () => {
-      res.setHeader("Content-Type", "application/json");
-      try {
-        const { message = "", image, history = [] } = JSON.parse(body || "{}");
-        const hasImage = typeof image === "string" && DRAWING.test(image);
-        if (typeof message !== "string" || !(message.trim() || hasImage) || !Array.isArray(history)) {
-          res.writeHead(400);
-          return res.end(JSON.stringify({ error: "message (string) or image, and history (array), are required" }));
-        }
-        res.end(JSON.stringify(await handleMessage(history, message, hasImage ? image : undefined)));
-      } catch (e) {
-        res.writeHead(500);
-        res.end(JSON.stringify({ error: e.message }));
+    return jsonRoute(req, res, async ({ message = "", image, history = [] }) => {
+      const hasImage = typeof image === "string" && DRAWING.test(image);
+      if (typeof message !== "string" || !(message.trim() || hasImage) || !Array.isArray(history)) {
+        return { status: 400, body: { error: "message (string) or image, and history (array), are required" } };
       }
+      return { body: await handleMessage(history, message, hasImage ? image : undefined) };
     });
-    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/watch") {
+    return jsonRoute(req, res, async ({ image, draft = "", previous = "", history = [] }) => {
+      if (typeof image !== "string" || !DRAWING.test(image) || !Array.isArray(history)) {
+        return { status: 400, body: { error: "image (PNG data URL) and history (array) are required" } };
+      }
+      return { body: await watchDrawing(history, image, String(draft), String(previous)) };
+    });
   }
 
   res.writeHead(404);

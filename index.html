@@ -271,6 +271,26 @@
 
     .pad-clear:hover { color: #1f1f1f; }
 
+    /* The AI's live comment on the drawing, top left of the pad */
+    .pad-nudge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      max-width: calc(100% - 100px);
+      padding: 8px 12px;
+      border: 1px solid #ececec;
+      border-radius: 14px;
+      border-bottom-left-radius: 4px;
+      background: #ffffff;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+      font-size: 14px;
+      line-height: 1.4;
+      pointer-events: none;
+      transition: opacity 0.3s;
+    }
+
+    .pad-nudge.faded { opacity: 0; }
+
     .pad-hint {
       position: absolute;
       left: 12px;
@@ -319,6 +339,7 @@
       <div class="draw-area" id="draw-area">
         <canvas id="pad" width="1400" height="700" aria-label="Drawing area"></canvas>
         <button type="button" class="pad-clear" id="pad-clear">Clear</button>
+        <p class="pad-nudge faded" id="pad-nudge" role="status" aria-live="polite"></p>
         <span class="pad-hint">Drag to draw, or hold Shift and move</span>
       </div>
       <textarea id="input" rows="1" placeholder="Type a message..." aria-label="Message"></textarea>
@@ -434,6 +455,8 @@
       const text = input.value.trim();
       const image = strokes ? pad.toDataURL("image/png") : null;
       if ((!text && !image) || input.disabled) return;
+      // The teacher sees its last comment on the drawing, so it doesn't repeat it.
+      if (image && lastNudge) history.push({ role: "assistant", text: "(while you were drawing) " + lastNudge });
       addMessage(text, "user", image);
       input.value = "";
       clearPad();
@@ -476,6 +499,57 @@
       ctx.fillRect(0, 0, pad.width, pad.height);
       strokes = 0;
       autoResize();
+      resetWatch();
+    }
+
+    // Live feedback: each time the student pauses drawing for WATCH_PAUSE ms, the AI
+    // looks at the drawing and may leave a short comment above it. It checks only a
+    // changed drawing, one look at a time, and answers that come too late are dropped.
+    const WATCH_PAUSE = 1500;
+    const nudge = document.getElementById("pad-nudge");
+    let watchTimer = null;
+    let watching = false;  // a look is on its way
+    let version = 0;       // goes up with every change to the drawing
+    let checked = 0;       // the version last looked at
+    let session = 0;       // goes up when the drawing is cleared or sent
+    let lastNudge = "";
+
+    function resetWatch() {
+      clearTimeout(watchTimer);
+      session++;
+      version = checked = 0;
+      lastNudge = "";
+      nudge.classList.add("faded");
+    }
+
+    function scheduleWatch() {
+      clearTimeout(watchTimer);
+      watchTimer = setTimeout(watchNow, WATCH_PAUSE);
+    }
+
+    async function watchNow() {
+      if (watching || !strokes || !isDrawing() || last || version === checked) return;
+      watching = true;
+      const mine = session;
+      const seen = version;
+      checked = seen;
+      try {
+        const res = await fetch("/api/watch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image: pad.toDataURL("image/png"), draft: input.value.trim(), previous: lastNudge, history }),
+        });
+        const data = await res.json();
+        if (res.ok && data.comment && mine === session) {
+          lastNudge = data.comment;
+          nudge.textContent = data.comment;
+          nudge.classList.remove("faded");
+        }
+      } catch {} // a missed look is fine; the next pause tries again
+      finally {
+        watching = false;
+        if (mine === session && version !== checked) scheduleWatch(); // drew more meanwhile
+      }
     }
 
     const isDrawing = () => form.classList.contains("drawing");
@@ -514,10 +588,13 @@
       ctx.lineTo(...last); // a single click leaves a dot
       ctx.stroke();
       strokes++;
+      version++;
+      clearTimeout(watchTimer);
       autoResize();
     }
 
     const endStroke = () => {
+      if (last) scheduleWatch();
       last = null;
       strokeBy = null;
     };
