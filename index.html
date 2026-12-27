@@ -15,10 +15,38 @@
       font-size: 16px;
     }
 
-    body {
+    /* The chat fills the window for the opening question. After that it becomes a
+       small panel at the top right, and the rest of the window is the board. */
+    #chat {
+      height: 100%;
       display: flex;
       flex-direction: column;
     }
+
+    body.board { overflow: hidden; }
+
+    /* The height is fixed, so the panel never grows over something drawn below it. */
+    .board #chat {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      width: min(360px, calc(100vw - 32px));
+      height: min(560px, 60vh);
+      border: 1px solid #e2e2e2;
+      border-radius: 20px;
+      background: #ffffff;
+      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.1);
+      overflow: hidden;
+      font-size: 15px;
+      animation: appear 0.3s ease-out;
+    }
+
+    @keyframes appear { from { opacity: 0; } }
+
+    .board #messages { padding: 16px 12px 8px; }
+    .board .msg { max-width: 90%; }
+    .board .composer-wrap { padding: 8px 12px 12px; }
+    .board .composer { padding: 5px 5px 5px 14px; border-radius: 24px; box-shadow: none; }
 
     /* Message area */
     #messages {
@@ -144,70 +172,6 @@
       transition: background 0.15s, opacity 0.15s;
     }
 
-    /* Draw button, left of the send button */
-    .draw-btn {
-      flex-shrink: 0;
-      width: 38px;
-      height: 38px;
-      border: none;
-      border-radius: 50%;
-      background: transparent;
-      color: #6b6b6b;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .draw-btn { position: relative; }
-
-    /* Hotkey hint in the draw button's bottom-left corner */
-    .hotkey {
-      position: absolute;
-      left: 0;
-      bottom: 1px;
-      font-size: 9px;
-      line-height: 1;
-      color: #9a9a9a;
-      pointer-events: none;
-    }
-
-    .draw-btn:hover:not(:disabled) { background: #f1f1f1; color: #1f1f1f; }
-    .draw-btn:disabled { opacity: 0.4; cursor: default; }
-
-    /* Drawing attached to the next message */
-    .attachment {
-      max-width: 720px;
-      margin: 0 auto 8px;
-    }
-
-    .attachment-inner {
-      position: relative;
-      width: fit-content;
-    }
-
-    .attachment img {
-      display: block;
-      height: 72px;
-      border: 1px solid #e2e2e2;
-      border-radius: 10px;
-    }
-
-    .attachment button {
-      position: absolute;
-      top: -8px;
-      right: -8px;
-      width: 22px;
-      height: 22px;
-      border: none;
-      border-radius: 50%;
-      background: #1f1f1f;
-      color: #ffffff;
-      font-size: 14px;
-      line-height: 22px;
-      cursor: pointer;
-    }
-
     .msg img {
       display: block;
       max-width: 100%;
@@ -217,98 +181,59 @@
 
     .msg img + span:not(:empty) { display: block; margin-top: 8px; }
 
-    /* Drawing mode: the message box grows into a rectangle you draw in */
-    .composer.drawing {
-      border-radius: 18px;
-      padding: 8px;
-    }
-
-    .composer.drawing #input { display: none; } /* the text is kept, just hidden */
-
-    .composer.drawing .draw-btn { background: #f1f1f1; color: #1f1f1f; }
-
-    .draw-area {
-      display: none;
-      flex: 1;
-      min-width: 0;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .composer.drawing .draw-area {
-      display: block;
-      animation: grow 0.25s ease-out;
-    }
-
-    @keyframes grow {
-      from { max-height: 38px; }
-      to { max-height: 420px; }
-    }
-
+    /* The board: the whole window, behind the chat */
     #pad {
-      display: block;
+      position: fixed;
+      inset: 0;
       width: 100%;
-      aspect-ratio: 2 / 1;
-      border-radius: 10px;
-      background: #ffffff;
+      height: 100%;
       cursor: crosshair;
       touch-action: none;
     }
 
     .pad-clear {
-      position: absolute;
-      top: 8px;
-      right: 8px;
-      padding: 4px 12px;
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      padding: 6px 14px;
       border: 1px solid #e2e2e2;
-      border-radius: 14px;
+      border-radius: 16px;
       background: #ffffff;
       color: #6b6b6b;
       font: inherit;
-      font-size: 13px;
+      font-size: 14px;
       cursor: pointer;
     }
 
     .pad-clear:hover { color: #1f1f1f; }
 
-    /* The AI's live comment on the drawing, top left of the pad */
-    .pad-nudge {
-      position: absolute;
-      top: 8px;
-      left: 8px;
-      max-width: calc(100% - 100px);
-      padding: 8px 12px;
-      border: 1px solid #ececec;
-      border-radius: 14px;
-      border-bottom-left-radius: 4px;
-      background: #ffffff;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
-      font-size: 14px;
-      line-height: 1.4;
-      pointer-events: none;
-      transition: opacity 0.3s;
-    }
-
-    .pad-nudge.faded { opacity: 0; }
-
     .pad-hint {
-      position: absolute;
-      left: 12px;
-      bottom: 10px;
-      font-size: 12px;
-      color: #a8a8a8;
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      font-size: 14px;
+      color: #8a8a8a;
       pointer-events: none;
     }
 
-    .attachment img { cursor: pointer; }
+    @media (max-width: 700px) {
+      .board #chat { height: 45vh; }
+    }
 
     .send:hover:not(:disabled) { background: #000000; }
     .send:disabled { opacity: 0.25; cursor: default; }
   </style>
 </head>
 <body>
+  <div id="board" hidden>
+    <canvas id="pad" aria-label="Drawing board"></canvas>
+    <p class="pad-hint" id="pad-hint">Drag to draw, or hold Shift and move</p>
+    <button type="button" class="pad-clear" id="pad-clear" hidden>Clear drawing</button>
+  </div>
+
+  <div id="chat">
   <main id="messages">
-    <div class="thread" id="thread">
+    <div class="thread" id="thread" aria-live="polite">
       <div class="intro" id="intro">
         <form class="intro-step" id="ask" autocomplete="off">
           <label for="topic">What do you want to learn today?</label>
@@ -329,28 +254,8 @@
   </main>
 
   <div class="composer-wrap" id="composer-wrap" hidden>
-    <div class="attachment" id="attachment" hidden>
-      <div class="attachment-inner">
-        <img id="attachment-img" alt="Your drawing" title="Edit drawing" />
-        <button type="button" id="attachment-remove" aria-label="Remove drawing">×</button>
-      </div>
-    </div>
     <form class="composer" id="composer" autocomplete="off">
-      <div class="draw-area" id="draw-area">
-        <canvas id="pad" width="1400" height="700" aria-label="Drawing area"></canvas>
-        <button type="button" class="pad-clear" id="pad-clear">Clear</button>
-        <p class="pad-nudge faded" id="pad-nudge" role="status" aria-live="polite"></p>
-        <span class="pad-hint">Drag to draw, or hold Shift and move</span>
-      </div>
       <textarea id="input" rows="1" placeholder="Type a message..." aria-label="Message"></textarea>
-      <button type="button" class="draw-btn" id="draw" aria-label="Draw" title="Draw" aria-pressed="false" aria-keyshortcuts="Control+D">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 20h9"></path>
-          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
-        </svg>
-        <span class="hotkey" id="draw-hotkey" aria-hidden="true">Ctrl+D</span>
-      </button>
       <button type="submit" class="send" id="send" aria-label="Send" disabled>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -359,6 +264,7 @@
         </svg>
       </button>
     </form>
+  </div>
   </div>
 
   <script>
@@ -373,15 +279,14 @@
     const topic = document.getElementById("topic");
     const topicSend = document.getElementById("topic-send");
     const gotit = document.getElementById("gotit");
-    const drawBtn = document.getElementById("draw");
     const pad = document.getElementById("pad");
-    const attachment = document.getElementById("attachment");
-    const attachmentImg = document.getElementById("attachment-img");
+    const board = document.getElementById("board");
+    const chat = document.getElementById("chat");
 
     function autoResize() {
       input.style.height = "auto";
       input.style.height = input.scrollHeight + "px";
-      send.disabled = input.value.trim() === "" && !strokes;
+      send.disabled = input.value.trim() === "" && !hasUnsentDrawing();
     }
 
     function addMessage(text, role, image) {
@@ -439,6 +344,9 @@
       await wait(500);
       intro.remove();
       composerWrap.hidden = false;
+      document.body.classList.add("board");
+      board.hidden = false;
+      fitBoard();
       addMessage(text, "user");
       input.disabled = true;
       const bubble = addMessage("…", "bot typing");
@@ -448,32 +356,33 @@
       input.disabled = false;
       input.focus();
       messages.scrollTop = messages.scrollHeight;
+      scheduleWatch(); // for anything drawn while waiting
     });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = input.value.trim();
-      const image = strokes ? pad.toDataURL("image/png") : null;
+      const image = hasUnsentDrawing() ? boardImage() : null;
       if ((!text && !image) || input.disabled) return;
-      // The teacher sees its last comment on the drawing, so it doesn't repeat it.
-      if (image && lastNudge) history.push({ role: "assistant", text: "(while you were drawing) " + lastNudge });
       addMessage(text, "user", image);
       input.value = "";
-      clearPad();
-      setDrawMode(false);
+      sent = version; // the drawing stays on the board; it's sent again once it changes
+      resetWatch();
+      autoResize();
       input.disabled = true;
-      drawBtn.disabled = true;
       const typing = addMessage("…", "bot typing");
       try {
         typing.textContent = await getReply(text, image);
       } catch (err) {
         typing.textContent = "Error: " + err.message;
         typing.classList.add("error");
+        if (image) sent = -1; // it didn't arrive, so send it with the next message
       } finally {
         typing.classList.remove("typing");
         input.disabled = false;
-        drawBtn.disabled = false;
+        autoResize();
         input.focus();
+        scheduleWatch(); // for anything drawn while waiting
         messages.scrollTop = messages.scrollHeight;
       }
     });
@@ -488,28 +397,84 @@
 
     input.addEventListener("input", autoResize);
 
-    // Drawing mode: the pencil button or Control+D turns the message box into a
-    // drawing area and back. Draw with a mouse, trackpad, pen or finger. The
-    // drawing stays when you switch back to text, and is sent with the text.
+    // The board: everything outside the chat panel. Draw with a mouse, trackpad, pen
+    // or finger. Strokes are kept as points, so they survive a window resize. The
+    // board is sent with the next message whenever it changed since the last one.
     const ctx = pad.getContext("2d");
-    let strokes = 0; // how many strokes the current drawing has
+    const LINE = 3;
+    let strokes = [];      // each is a list of [x, y] points in window pixels
+    let version = 0;       // goes up with every change to the drawing
+    let sent = 0;          // the version last sent
+
+    const hasUnsentDrawing = () => strokes.length > 0 && version !== sent;
+
+    function setPen(c, width) {
+      c.lineWidth = width;
+      c.lineCap = c.lineJoin = "round";
+      c.strokeStyle = "#1f1f1f";
+    }
+
+    function drawStrokes(c) {
+      for (const points of strokes) {
+        c.beginPath();
+        c.moveTo(...points[0]);
+        for (const p of points) c.lineTo(...p); // a single point leaves a dot
+        c.stroke();
+      }
+    }
+
+    function fitBoard() {
+      const dpr = window.devicePixelRatio || 1;
+      pad.width = Math.round(innerWidth * dpr); // this also clears the canvas
+      pad.height = Math.round(innerHeight * dpr);
+      ctx.scale(dpr, dpr);
+      setPen(ctx, LINE);
+      drawStrokes(ctx);
+    }
+    window.addEventListener("resize", fitBoard);
+
+    // The whole board as a PNG, including strokes now outside a shrunken window.
+    function boardImage() {
+      let width = innerWidth;
+      let height = innerHeight;
+      for (const points of strokes) for (const [x, y] of points) {
+        width = Math.max(width, x + LINE);
+        height = Math.max(height, y + LINE);
+      }
+      const scale = Math.min(1, 1400 / Math.max(width, height));
+      const out = document.createElement("canvas");
+      out.width = Math.round(width * scale);
+      out.height = Math.round(height * scale);
+      const c = out.getContext("2d");
+      c.fillStyle = "#ffffff"; // a white background, so the PNG isn't transparent
+      c.fillRect(0, 0, out.width, out.height);
+      c.scale(scale, scale);
+      setPen(c, LINE / scale); // keeps lines readable when scaled down
+      drawStrokes(c);
+      return out.toDataURL("image/png");
+    }
+
+    function changed() {
+      version++;
+      document.getElementById("pad-hint").hidden = strokes.length > 0;
+      document.getElementById("pad-clear").hidden = strokes.length === 0;
+      autoResize();
+    }
 
     function clearPad() {
-      ctx.fillStyle = "#ffffff"; // a white background, so the PNG isn't transparent
-      ctx.fillRect(0, 0, pad.width, pad.height);
-      strokes = 0;
-      autoResize();
+      strokes = [];
+      fitBoard();
+      changed();
       resetWatch();
+      input.focus();
     }
 
     // Live feedback: each time the student pauses drawing for WATCH_PAUSE ms, the AI
-    // looks at the drawing and may leave a short comment above it. It checks only a
+    // looks at the drawing and may leave a short comment in the chat. It checks only a
     // changed drawing, one look at a time, and answers that come too late are dropped.
     const WATCH_PAUSE = 1500;
-    const nudge = document.getElementById("pad-nudge");
     let watchTimer = null;
     let watching = false;  // a look is on its way
-    let version = 0;       // goes up with every change to the drawing
     let checked = 0;       // the version last looked at
     let session = 0;       // goes up when the drawing is cleared or sent
     let lastNudge = "";
@@ -517,9 +482,8 @@
     function resetWatch() {
       clearTimeout(watchTimer);
       session++;
-      version = checked = 0;
+      checked = version;
       lastNudge = "";
-      nudge.classList.add("faded");
     }
 
     function scheduleWatch() {
@@ -528,7 +492,7 @@
     }
 
     async function watchNow() {
-      if (watching || !strokes || !isDrawing() || last || version === checked) return;
+      if (watching || input.disabled || !strokes.length || last || version === checked) return;
       watching = true;
       const mine = session;
       const seen = version;
@@ -537,13 +501,13 @@
         const res = await fetch("/api/watch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: pad.toDataURL("image/png"), draft: input.value.trim(), previous: lastNudge, history }),
+          body: JSON.stringify({ image: boardImage(), draft: input.value.trim(), previous: lastNudge, history }),
         });
         const data = await res.json();
         if (res.ok && data.comment && mine === session) {
           lastNudge = data.comment;
-          nudge.textContent = data.comment;
-          nudge.classList.remove("faded");
+          addMessage(data.comment, "bot");
+          history.push({ role: "assistant", text: "(while you were drawing) " + data.comment });
         }
       } catch {} // a missed look is fine; the next pause tries again
       finally {
@@ -552,45 +516,26 @@
       }
     }
 
-    const isDrawing = () => form.classList.contains("drawing");
-
-    function setDrawMode(on) {
-      form.classList.toggle("drawing", on);
-      drawBtn.setAttribute("aria-pressed", String(on));
-      // In text mode, a thumbnail above the box shows the drawing will be sent too.
-      attachment.hidden = on || !strokes;
-      if (!on && strokes) attachmentImg.src = pad.toDataURL("image/png");
-      if (!on) input.focus();
-      autoResize();
-      messages.scrollTop = messages.scrollHeight;
-    }
-
-    drawBtn.addEventListener("click", () => setDrawMode(!isDrawing()));
-
     // A stroke is drawn while the mouse button is down ("pointer"), or while
     // Shift is held ("shift"), so a touchpad can draw without pressing down.
     let last = null;
     let strokeBy = null;
-    const point = (e) => {
-      const rect = pad.getBoundingClientRect();
-      return [(e.clientX - rect.left) * pad.width / rect.width, (e.clientY - rect.top) * pad.height / rect.height];
+    const point = (e) => [e.clientX, e.clientY];
+    const overChat = ([x, y]) => {
+      const r = chat.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     };
 
     function startStroke(at, by) {
       last = at;
       strokeBy = by;
-      ctx.lineWidth = 6;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = "#1f1f1f";
       ctx.beginPath();
       ctx.moveTo(...last);
       ctx.lineTo(...last); // a single click leaves a dot
       ctx.stroke();
-      strokes++;
-      version++;
+      strokes.push([at]);
       clearTimeout(watchTimer);
-      autoResize();
+      changed();
     }
 
     const endStroke = () => {
@@ -599,22 +544,32 @@
       strokeBy = null;
     };
 
+    // Pressing on the board must not take the cursor out of the message box.
+    pad.addEventListener("mousedown", (e) => e.preventDefault());
+
     pad.addEventListener("pointerdown", (e) => {
-      try { pad.setPointerCapture(e.pointerId); } catch {} // keeps drawing if the pointer leaves the pad
+      if (e.button !== 0 || !e.isPrimary) return;
+      try { pad.setPointerCapture(e.pointerId); } catch {} // keeps drawing if the pointer leaves the window
       startStroke(point(e), "pointer");
     });
 
     pad.addEventListener("pointermove", (e) => {
+      if (!e.isPrimary) return;
       if (!last) {
-        if (e.shiftKey && !e.buttons && isDrawing()) startStroke(point(e), "shift");
+        if (overChat(point(e))) return;
+        if (e.shiftKey && !e.buttons) startStroke(point(e), "shift");
+        else if (e.buttons === 1 && pad.hasPointerCapture(e.pointerId)) startStroke(point(e), "pointer"); // back from the chat
         return;
       }
+      if (overChat(point(e))) return endStroke(); // don't draw underneath the chat
       if (strokeBy === "shift" && !e.shiftKey) return endStroke(); // Shift let go off the pad
       const next = point(e);
       ctx.beginPath();
       ctx.moveTo(...last);
       ctx.lineTo(...next);
       ctx.stroke();
+      strokes[strokes.length - 1].push(next);
+      version++;
       last = next;
     });
 
@@ -625,31 +580,6 @@
     window.addEventListener("blur", endStroke);
 
     document.getElementById("pad-clear").addEventListener("click", clearPad);
-    attachmentImg.addEventListener("click", () => setDrawMode(true));
-    document.getElementById("attachment-remove").addEventListener("click", () => {
-      clearPad();
-      setDrawMode(false);
-    });
-    clearPad();
-
-    // Control+D switches between text and drawing. On a Mac it's the Control key,
-    // not Command. In drawing mode, Escape goes back to text and Enter sends.
-    const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-    if (isMac) document.getElementById("draw-hotkey").textContent = "⌃D";
-    drawBtn.title = "Draw (" + (isMac ? "⌃D" : "Ctrl+D") + ")";
-    document.addEventListener("keydown", (e) => {
-      if (composerWrap.hidden) return;
-      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "d") {
-        e.preventDefault(); // also stops the browser's own Ctrl+D, such as bookmarking
-        if (!drawBtn.disabled) drawBtn.click();
-      } else if (isDrawing() && e.key === "Escape") {
-        setDrawMode(false);
-      } else if (isDrawing() && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        form.requestSubmit();
-      }
-    });
-
     topic.addEventListener("input", () => {
       topicSend.disabled = topic.value.trim() === "";
     });

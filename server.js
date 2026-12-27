@@ -95,7 +95,7 @@ function transcript(turns, instruction) {
     const drawing = m.role === "user" && typeof m.image === "string" && DRAWING.exec(m.image);
     text += `\n\n${who}: ${m.text || ""}`;
     if (drawing) {
-      text += (m.text ? "\n" : "") + "(The student sent this drawing:)";
+      text += (m.text ? "\n" : "") + "(The student's whole drawing board at this point:)";
       blocks.push({ type: "text", text });
       blocks.push({ type: "image", source: { type: "base64", media_type: "image/png", data: drawing[1] } });
       text = "";

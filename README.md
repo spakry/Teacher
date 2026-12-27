@@ -23,6 +23,8 @@ Each message goes through two steps:
 
 `feedback.md` holds feedback on past replies and is added to the Answer instructions.
 
-While the student draws, each pause of about 1.5 seconds sends the drawing to Claude (`watch.md`), which may leave a short comment above it. Each look is one more Claude call.
+After the opening question, the chat is a small panel at the top right and the rest of the window is a drawing board. Drag to draw, or hold Shift and move. The board goes along with the next message whenever it has changed.
+
+While the student draws, each pause of about 1.5 seconds sends the drawing to Claude (`watch.md`), which may leave a short comment in the chat. Each look is one more Claude call.
 
 Edit any of these files to change the behavior. The page reloads by itself when a file changes, which starts a new chat. Each message makes one or two Claude calls.
