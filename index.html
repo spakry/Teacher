@@ -339,30 +339,30 @@
   <div id="board" hidden>
     <canvas id="pad" aria-label="Drawing board"></canvas>
     <div class="tools" role="toolbar" aria-label="Board tools" id="tools">
-      <button type="button" class="tool" data-tool="pen" aria-pressed="true" title="Draw (⌃T switches)">
+      <button type="button" class="tool" data-tool="pen" aria-pressed="true" title="Draw (⌥T switches)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 20h9"></path>
           <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
         </svg>
       </button>
-      <button type="button" class="tool" data-tool="text" aria-pressed="false" title="Text (⌃T, or double-click the board)" aria-keyshortcuts="Control+T">
+      <button type="button" class="tool" data-tool="text" aria-pressed="false" title="Text (⌥T, or double-click the board)" aria-keyshortcuts="Alt+T">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 6V4h14v2"></path>
           <path d="M12 4v16"></path>
           <path d="M9 20h6"></path>
         </svg>
-        <span class="tool-key" aria-hidden="true">⌃T</span>
+        <span class="tool-key" aria-hidden="true">⌥T</span>
       </button>
-      <button type="button" class="tool" data-tool="eraser" aria-pressed="false" title="Eraser: drag over a line to delete it (⌃E)" aria-keyshortcuts="Control+E">
+      <button type="button" class="tool" data-tool="eraser" aria-pressed="false" title="Eraser: drag over a line to delete it (⌥E)" aria-keyshortcuts="Alt+E">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 21"></path>
           <path d="M22 21H7"></path>
           <path d="m5 11 9 9"></path>
         </svg>
-        <span class="tool-key" aria-hidden="true">⌃E</span>
+        <span class="tool-key" aria-hidden="true">⌥E</span>
       </button>
     </div>
     <p class="pad-hint" id="pad-hint">Drag to draw, or hold Shift and move. Double-click to add text.</p>
@@ -999,11 +999,11 @@
       input.focus();
     }
 
-    // Control+T switches between Text and Draw. On a Mac it's the Control key, not
-    // Command (⌘T opens a new tab). While typing on the board it finishes the text.
-    // Control+E does the same for the Eraser.
-    const isToggleKey = (e) => e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyT";
-    const isEraserKey = (e) => e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyE";
+    // Option+T (Alt+T elsewhere) switches between Text and Draw, and Option+E between
+    // the Eraser and Draw. While typing on the board, either one finishes the text.
+    // e.code is the key itself: with Option held, e.key is the character it would type.
+    const isToggleKey = (e) => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyT";
+    const isEraserKey = (e) => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyE";
     document.addEventListener("keydown", (e) => {
       if (board.hidden || !(isToggleKey(e) || isEraserKey(e))) return;
       e.preventDefault();
