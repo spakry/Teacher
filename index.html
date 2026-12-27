@@ -220,6 +220,22 @@
       pointer-events: none;
     }
 
+    /* A thin line from the comment to the dot, when the comment sits a little away */
+    .note-line {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .note-line line {
+      stroke: #e8590c;
+      stroke-width: 1.5;
+      stroke-dasharray: 4 4;
+      opacity: 0.7;
+    }
+
     .note {
       position: fixed;
       max-width: 280px;
@@ -235,6 +251,72 @@
     }
 
     @keyframes note-in { from { opacity: 0; transform: translateY(4px); } }
+
+    /* Tool menu, top left of the board */
+    .tools {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid #e2e2e2;
+      border-radius: 12px;
+      background: #ffffff;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+    }
+
+    .tool {
+      width: 36px;
+      height: 36px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: #5a5a5a;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .tool { position: relative; }
+    .tool:hover { background: #f3f3f3; color: #1f1f1f; }
+
+    /* Hotkey hint in a tool's bottom-right corner */
+    .tool-key {
+      position: absolute;
+      right: 2px;
+      bottom: 1px;
+      font-size: 9px;
+      line-height: 1;
+      color: #9a9a9a;
+      pointer-events: none;
+    }
+    .tool[aria-pressed="true"] { background: #e7e5ff; color: #3b37a8; }
+
+    .text-tool #pad { cursor: text; }
+
+    /* Eraser: a small ring for a cursor */
+    .eraser-tool #pad {
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='8' fill='white' fill-opacity='0.6' stroke='%23555' stroke-width='1.5'/%3E%3C/svg%3E") 10 10, crosshair;
+    }
+
+    /* A text box being typed on the board */
+    .text-edit {
+      position: fixed;
+      min-width: 2ch;
+      margin: -1px 0 0 -3px;
+      padding: 0 2px;
+      border: 1px dashed #9b98e6;
+      border-radius: 4px;
+      outline: none;
+      resize: none;
+      overflow: hidden;
+      white-space: pre;
+      background: rgba(255, 255, 255, 0.9);
+      color: #1f1f1f;
+      font: 20px/26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
 
     .pad-hint {
       position: fixed;
@@ -256,8 +338,36 @@
 <body>
   <div id="board" hidden>
     <canvas id="pad" aria-label="Drawing board"></canvas>
-    <p class="pad-hint" id="pad-hint">Drag to draw, or hold Shift and move</p>
+    <div class="tools" role="toolbar" aria-label="Board tools" id="tools">
+      <button type="button" class="tool" data-tool="pen" aria-pressed="true" title="Draw (⌃T switches)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9"></path>
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+        </svg>
+      </button>
+      <button type="button" class="tool" data-tool="text" aria-pressed="false" title="Text (⌃T, or double-click the board)" aria-keyshortcuts="Control+T">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 6V4h14v2"></path>
+          <path d="M12 4v16"></path>
+          <path d="M9 20h6"></path>
+        </svg>
+        <span class="tool-key" aria-hidden="true">⌃T</span>
+      </button>
+      <button type="button" class="tool" data-tool="eraser" aria-pressed="false" title="Eraser: drag over a line to delete it (⌃E)" aria-keyshortcuts="Control+E">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 21"></path>
+          <path d="M22 21H7"></path>
+          <path d="m5 11 9 9"></path>
+        </svg>
+        <span class="tool-key" aria-hidden="true">⌃E</span>
+      </button>
+    </div>
+    <p class="pad-hint" id="pad-hint">Drag to draw, or hold Shift and move. Double-click to add text.</p>
     <button type="button" class="pad-clear" id="pad-clear" hidden>Clear drawing</button>
+    <svg class="note-line" id="note-line" hidden aria-hidden="true"><line id="note-line-seg"></line></svg>
     <span class="note-dot" id="note-dot" hidden></span>
     <p class="note" id="note" role="status" title="Click to dismiss" hidden></p>
   </div>
@@ -434,10 +544,15 @@
     const ctx = pad.getContext("2d");
     const LINE = 3;
     let strokes = [];      // each is a list of [x, y] points in window pixels
+    let texts = [];        // text boxes: { x, y, text }, x and y their top left in window pixels
     let version = 0;       // goes up with every change to the drawing
     let sent = 0;          // the version last sent
 
-    const hasUnsentDrawing = () => strokes.length > 0 && version !== sent;
+    const isEmpty = () => strokes.length === 0 && texts.length === 0;
+    const hasUnsentDrawing = () => !isEmpty() && version !== sent;
+
+    const FONT = '20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    const LINE_HEIGHT = 26;
 
     function setPen(c, width) {
       c.lineWidth = width;
@@ -447,11 +562,26 @@
 
     function drawStrokes(c) {
       for (const points of strokes) {
+        c.globalAlpha = doomed.has(points) && c === ctx ? 0.2 : 1; // lines about to be erased fade
         c.beginPath();
         c.moveTo(...points[0]);
         for (const p of points) c.lineTo(...p); // a single point leaves a dot
         c.stroke();
       }
+      c.globalAlpha = 1;
+      c.font = FONT;
+      c.fillStyle = "#1f1f1f";
+      c.textBaseline = "top";
+      for (const t of texts) {
+        t.text.split("\n").forEach((line, i) => c.fillText(line, t.x, t.y + 3 + i * LINE_HEIGHT));
+      }
+    }
+
+    // A text box's size on the board, in window pixels.
+    function textSize(t) {
+      ctx.font = FONT;
+      const lines = t.text.split("\n");
+      return [Math.max(...lines.map((l) => ctx.measureText(l).width)), lines.length * LINE_HEIGHT];
     }
 
     function fitBoard() {
@@ -472,6 +602,11 @@
         width = Math.max(width, x + LINE);
         height = Math.max(height, y + LINE);
       }
+      for (const t of texts) {
+        const [w, h] = textSize(t);
+        width = Math.max(width, t.x + w + 4);
+        height = Math.max(height, t.y + h + 4);
+      }
       boardImage.size = [width, height]; // to place the AI's comment back on the board
       const scale = Math.min(1, 1400 / Math.max(width, height));
       const out = document.createElement("canvas");
@@ -488,13 +623,15 @@
 
     function changed() {
       version++;
-      document.getElementById("pad-hint").hidden = strokes.length > 0;
-      document.getElementById("pad-clear").hidden = strokes.length === 0;
+      document.getElementById("pad-hint").hidden = !isEmpty();
+      document.getElementById("pad-clear").hidden = isEmpty();
       autoResize();
     }
 
     function clearPad() {
+      finishText();
       strokes = [];
+      texts = [];
       fitBoard();
       changed();
       resetWatch();
@@ -524,34 +661,92 @@
     const note = document.getElementById("note");
     const noteDot = document.getElementById("note-dot");
 
+    const noteLine = document.getElementById("note-line");
+    const noteSeg = document.getElementById("note-line-seg");
+
     function hideNote() {
       note.hidden = true;
       noteDot.hidden = true;
+      noteLine.toggleAttribute("hidden", true); // an SVG element has no .hidden property
     }
 
-    // Shows the comment beside the point [px, py] on the board: above it if there's
-    // room, else below, right or left, never over the chat panel or off screen.
+    // Marks which parts of the board have something drawn or written on them, on a
+    // grid of CELL-pixel squares, as a summed table so any rectangle is quick to check.
+    const CELL = 10;
+    function inkMap() {
+      const cols = Math.ceil(innerWidth / CELL), rows = Math.ceil(innerHeight / CELL);
+      const ink = new Uint8Array(cols * rows);
+      const mark = (x, y) => {
+        const c = Math.floor(x / CELL), r = Math.floor(y / CELL);
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { // a little margin
+          const rr = r + dr, cc = c + dc;
+          if (rr >= 0 && rr < rows && cc >= 0 && cc < cols) ink[rr * cols + cc] = 1;
+        }
+      };
+      for (const pts of strokes) {
+        for (let i = 0; i < pts.length; i++) {
+          const [x0, y0] = pts[Math.max(0, i - 1)], [x1, y1] = pts[i];
+          const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (CELL / 2)));
+          for (let k = 0; k <= steps; k++) mark(x0 + (x1 - x0) * k / steps, y0 + (y1 - y0) * k / steps);
+        }
+      }
+      for (const t of texts) {
+        const [w, h] = textSize(t);
+        for (let y = t.y; y <= t.y + h; y += CELL / 2) for (let x = t.x; x <= t.x + w; x += CELL / 2) mark(x, y);
+      }
+      const sum = new Uint32Array((cols + 1) * (rows + 1)); // sum[r][c]: inked cells above and left
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        sum[(r + 1) * (cols + 1) + c + 1] = ink[r * cols + c] + sum[r * (cols + 1) + c + 1] +
+          sum[(r + 1) * (cols + 1) + c] - sum[r * (cols + 1) + c];
+      }
+      // How many inked cells the rectangle covers.
+      return (x, y, w, h) => {
+        const c0 = Math.max(0, Math.floor(x / CELL)), r0 = Math.max(0, Math.floor(y / CELL));
+        const c1 = Math.min(cols, Math.ceil((x + w) / CELL)), r1 = Math.min(rows, Math.ceil((y + h) / CELL));
+        if (c1 <= c0 || r1 <= r0) return 0;
+        const at = (r, c) => sum[r * (cols + 1) + c];
+        return at(r1, c1) - at(r0, c1) - at(r1, c0) + at(r0, c0);
+      };
+    }
+
+    // Shows the comment near the point [px, py] it's about, marked by a dot. It tries
+    // spots all around the point, nearest first, and takes the closest one that covers
+    // none of the drawing (or as little as possible), never over the chat panel, the
+    // tools or off screen. A dashed line joins it to the dot when it sits further away.
     function showNote(text, px, py) {
       note.textContent = text;
       note.hidden = false;
       noteDot.hidden = false;
       noteDot.style.left = px + "px";
       noteDot.style.top = py + "px";
-      const w = note.offsetWidth, h = note.offsetHeight, gap = 14, edge = 8;
-      const c = chat.getBoundingClientRect();
-      const fits = (x, y) =>
+      const w = note.offsetWidth, h = note.offsetHeight, edge = 8;
+      const avoid = [chat, document.getElementById("tools")].map((el) => el.getBoundingClientRect());
+      const allowed = (x, y) =>
         x >= edge && y >= edge && x + w <= innerWidth - edge && y + h <= innerHeight - edge &&
-        (x + w <= c.left || x >= c.right || y + h <= c.top || y >= c.bottom);
-      const spots = [
-        [px - w / 2, py - h - gap], // above
-        [px - w / 2, py + gap],     // below
-        [px + gap, py - h / 2],     // right
-        [px - w - gap, py - h / 2], // left
-      ];
-      const [x, y] = spots.find(([x, y]) => fits(x, y)) ||
-        [Math.min(Math.max(edge, spots[0][0]), c.left - w - edge), Math.max(edge, spots[0][1])];
-      note.style.left = Math.max(edge, x) + "px";
-      note.style.top = y + "px";
+        avoid.every((c) => x + w + 6 <= c.left || x >= c.right + 6 || y + h + 6 <= c.top || y >= c.bottom + 6);
+      const covered = inkMap();
+      let best = null;
+      for (const d of [14, 30, 50, 75, 105, 140, 180, 230, 290, 360]) {
+        for (let a = 0; a < 24; a++) {
+          const angle = -Math.PI / 2 + (a * Math.PI) / 12; // starts straight above
+          const cx = px + Math.cos(angle) * (d + w / 2), cy = py + Math.sin(angle) * (d + h / 2);
+          const x = cx - w / 2, y = cy - h / 2;
+          if (!allowed(x, y)) continue;
+          const score = covered(x, y, w, h) * 1000 + d; // covering the drawing costs most
+          if (!best || score < best.score) best = { x, y, score, d };
+        }
+        if (best && best.score < 1000) break; // found a clear spot; nearer ones were tried first
+      }
+      if (!best) best = { x: Math.max(edge, Math.min(px - w / 2, innerWidth - w - edge)), y: Math.max(edge, py - h - 14), d: 14 };
+      note.style.left = best.x + "px";
+      note.style.top = best.y + "px";
+      // The line runs from the dot to the nearest point on the comment's edge.
+      const ex = Math.max(best.x, Math.min(px, best.x + w)), ey = Math.max(best.y, Math.min(py, best.y + h));
+      noteLine.toggleAttribute("hidden", Math.hypot(ex - px, ey - py) < 24);
+      noteSeg.setAttribute("x1", px);
+      noteSeg.setAttribute("y1", py);
+      noteSeg.setAttribute("x2", ex);
+      noteSeg.setAttribute("y2", ey);
     }
 
     note.addEventListener("click", hideNote);
@@ -562,7 +757,7 @@
     }
 
     async function watchNow() {
-      if (watching || input.disabled || !strokes.length || last || version === checked) return;
+      if (watching || input.disabled || isEmpty() || last || editing || eraseFrom || version === checked) return;
       watching = true;
       const mine = session;
       const seen = version;
@@ -623,14 +818,23 @@
 
     pad.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !e.isPrimary) return;
+      if (editing) return finishText(); // a click outside the text box finishes it
+      if (tool === "text") return startText(point(e));
+      if (tool === "eraser") {
+        try { pad.setPointerCapture(e.pointerId); } catch {}
+        return startErase(point(e), "pointer");
+      }
       try { pad.setPointerCapture(e.pointerId); } catch {} // keeps drawing if the pointer leaves the window
       startStroke(point(e), "pointer");
     });
 
     pad.addEventListener("pointermove", (e) => {
       if (!e.isPrimary) return;
+      if (eraseFrom) return eraseTo(point(e), e);
       if (!last) {
         if (overChat(point(e))) return;
+        if (tool === "eraser" && e.shiftKey && !e.buttons && !editing) return startErase(point(e), "shift");
+        if (tool !== "pen" || editing) return;
         if (e.shiftKey && !e.buttons) startStroke(point(e), "shift");
         else if (e.buttons === 1 && pad.hasPointerCapture(e.pointerId)) startStroke(point(e), "pointer"); // back from the chat
         return;
@@ -647,13 +851,178 @@
       last = next;
     });
 
-    pad.addEventListener("pointerup", endStroke);
-    pad.addEventListener("pointercancel", endStroke);
-    pad.addEventListener("pointerleave", () => strokeBy === "shift" && endStroke());
-    document.addEventListener("keyup", (e) => e.key === "Shift" && strokeBy === "shift" && endStroke());
-    window.addEventListener("blur", endStroke);
+    pad.addEventListener("pointerup", () => { endStroke(); endErase(); });
+    pad.addEventListener("pointercancel", () => { endStroke(); endErase(); });
+    pad.addEventListener("pointerleave", () => { strokeBy === "shift" && endStroke(); eraseBy === "shift" && endErase(); });
+    document.addEventListener("keyup", (e) => {
+      if (e.key !== "Shift") return;
+      if (strokeBy === "shift") endStroke();
+      if (eraseBy === "shift") endErase();
+    });
+    window.addEventListener("blur", () => { endStroke(); endErase(); });
+
+    // Eraser: drag over lines (or hold Shift and move) to delete whole lines. They
+    // fade as you pass over them and go when you let go. Text isn't erased.
+    const ERASE_RADIUS = 8;
+    let doomed = new Set(); // lines the eraser has passed over
+    let eraseFrom = null;   // the eraser's last position, while erasing
+    let eraseBy = null;     // "pointer" or "shift", like drawing
+
+    // How far [px, py] is from the segment a–b.
+    function distToSegment([px, py], [ax, ay], [bx, by]) {
+      const dx = bx - ax, dy = by - ay;
+      const t = dx || dy ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy))) : 0;
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    }
+
+    // Marks every line within reach of the eraser's path from a to b.
+    function eraseAlong(a, b) {
+      const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+      let hit = false;
+      for (let k = 0; k <= steps; k++) {
+        const p = [a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps];
+        for (const pts of strokes) {
+          if (doomed.has(pts)) continue;
+          for (let i = 0; i < pts.length; i++) {
+            if (distToSegment(p, pts[Math.max(0, i - 1)], pts[i]) <= ERASE_RADIUS + LINE / 2) {
+              doomed.add(pts);
+              hit = true;
+              break;
+            }
+          }
+        }
+      }
+      if (hit) fitBoard();
+    }
+
+    function startErase(at, by) {
+      eraseFrom = at;
+      eraseBy = by;
+      clearTimeout(watchTimer);
+      eraseAlong(at, at);
+    }
+
+    function eraseTo(at, e) {
+      if (eraseBy === "shift" && !e.shiftKey) return endErase();
+      eraseAlong(eraseFrom, at);
+      eraseFrom = at;
+    }
+
+    function endErase() {
+      if (!eraseFrom) return;
+      eraseFrom = eraseBy = null;
+      if (!doomed.size) return;
+      strokes = strokes.filter((pts) => !doomed.has(pts));
+      doomed = new Set();
+      fitBoard();
+      changed();
+      scheduleWatch();
+    }
 
     document.getElementById("pad-clear").addEventListener("click", clearPad);
+
+    // Tools: Draw, or Text. With Text, click the board to type there; Enter adds
+    // a line, and Escape or clicking elsewhere finishes. Double-clicking the board
+    // adds text with either tool, and clicking a text box with Text edits it.
+    let tool = "pen";
+    let editing = null; // { box: the textarea, x, y, before } while typing on the board
+
+    function setTool(name) {
+      tool = name;
+      document.querySelectorAll(".tool").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === name)));
+      document.body.classList.toggle("text-tool", name === "text");
+      document.body.classList.toggle("eraser-tool", name === "eraser");
+    }
+
+    document.querySelectorAll(".tool").forEach((b) =>
+      b.addEventListener("click", () => {
+        finishText();
+        setTool(b.dataset.tool);
+        if (b.dataset.tool === "pen") input.focus();
+      })
+    );
+
+    // The text box under [x, y], if any.
+    const textAt = ([x, y]) =>
+      texts.findLast((t) => {
+        const [w, h] = textSize(t);
+        return x >= t.x - 4 && x <= t.x + w + 4 && y >= t.y - 4 && y <= t.y + h + 4;
+      });
+
+    function startText([px, py], existing = textAt([px, py])) {
+      finishText();
+      const t = existing || { x: px, y: py - LINE_HEIGHT / 2, text: "" };
+      if (existing) {
+        texts = texts.filter((x) => x !== existing); // shown in the editor while editing
+        fitBoard();
+      }
+      const box = document.createElement("textarea");
+      box.className = "text-edit";
+      box.value = t.text;
+      box.spellcheck = false;
+      box.setAttribute("aria-label", "Text on the board");
+      box.style.left = t.x + "px";
+      box.style.top = t.y + "px";
+      const size = () => {
+        const [w, h] = textSize({ text: box.value || " " });
+        box.style.width = w + 8 + "px";
+        box.style.height = h + "px";
+      };
+      box.addEventListener("input", size);
+      box.addEventListener("keydown", (e) => {
+        e.stopPropagation(); // keep typing here, not in the chat
+        if (e.key === "Escape" || isToggleKey(e) || isEraserKey(e)) { e.preventDefault(); finishText(); }
+      });
+      box.addEventListener("blur", () => setTimeout(() => editing?.box === box && finishText(), 0));
+      board.appendChild(box);
+      editing = { box, x: t.x, y: t.y, before: existing ? existing.text : null };
+      size();
+      box.focus();
+      clearTimeout(watchTimer);
+    }
+
+    // Puts the text being typed on the board (or drops it if empty), then goes back
+    // to drawing with the cursor in the message box.
+    function finishText() {
+      if (!editing) return;
+      const { box, x, y, before } = editing;
+      editing = null;
+      const text = box.value.replace(/\s+$/, "");
+      box.remove();
+      if (text) texts.push({ x, y, text });
+      fitBoard();
+      if (text !== (before ?? "")) {
+        changed();
+        scheduleWatch();
+      }
+      setTool("pen");
+      input.focus();
+    }
+
+    // Control+T switches between Text and Draw. On a Mac it's the Control key, not
+    // Command (⌘T opens a new tab). While typing on the board it finishes the text.
+    // Control+E does the same for the Eraser.
+    const isToggleKey = (e) => e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyT";
+    const isEraserKey = (e) => e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyE";
+    document.addEventListener("keydown", (e) => {
+      if (board.hidden || !(isToggleKey(e) || isEraserKey(e))) return;
+      e.preventDefault();
+      if (editing) return finishText();
+      const want = isToggleKey(e) ? "text" : "eraser";
+      endErase();
+      setTool(tool === want ? "pen" : want);
+    });
+
+    pad.addEventListener("dblclick", (e) => {
+      if (overChat(point(e)) || tool === "eraser") return;
+      // The double-click's two clicks each left a dot there; take them back.
+      const [x, y] = point(e);
+      const isDot = (st) => st && st.length <= 3 && st.every(([sx, sy]) => Math.hypot(sx - x, sy - y) < 8);
+      let removed = 0;
+      while (removed < 2 && isDot(strokes.at(-1))) { strokes.pop(); removed++; }
+      if (removed) { fitBoard(); changed(); }
+      startText([x, y]);
+    });
     topic.addEventListener("input", () => {
       topicSend.disabled = topic.value.trim() === "";
     });
