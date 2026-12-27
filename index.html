@@ -207,6 +207,35 @@
 
     .pad-clear:hover { color: #1f1f1f; }
 
+    /* The AI's comment on the drawing, shown next to the part it's about. A dot
+       marks that part. Click the comment to dismiss it. */
+    .note-dot {
+      position: fixed;
+      width: 10px;
+      height: 10px;
+      margin: -5px 0 0 -5px;
+      border-radius: 50%;
+      background: #e8590c;
+      box-shadow: 0 0 0 4px rgba(232, 89, 12, 0.2);
+      pointer-events: none;
+    }
+
+    .note {
+      position: fixed;
+      max-width: 280px;
+      padding: 9px 13px;
+      border: 1px solid #ececec;
+      border-radius: 14px;
+      background: #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      font-size: 15px;
+      line-height: 1.4;
+      cursor: pointer;
+      animation: note-in 0.2s ease-out;
+    }
+
+    @keyframes note-in { from { opacity: 0; transform: translateY(4px); } }
+
     .pad-hint {
       position: fixed;
       left: 18px;
@@ -229,6 +258,8 @@
     <canvas id="pad" aria-label="Drawing board"></canvas>
     <p class="pad-hint" id="pad-hint">Drag to draw, or hold Shift and move</p>
     <button type="button" class="pad-clear" id="pad-clear" hidden>Clear drawing</button>
+    <span class="note-dot" id="note-dot" hidden></span>
+    <p class="note" id="note" role="status" title="Click to dismiss" hidden></p>
   </div>
 
   <div id="chat">
@@ -441,6 +472,7 @@
         width = Math.max(width, x + LINE);
         height = Math.max(height, y + LINE);
       }
+      boardImage.size = [width, height]; // to place the AI's comment back on the board
       const scale = Math.min(1, 1400 / Math.max(width, height));
       const out = document.createElement("canvas");
       out.width = Math.round(width * scale);
@@ -470,7 +502,8 @@
     }
 
     // Live feedback: each time the student pauses drawing for WATCH_PAUSE ms, the AI
-    // looks at the drawing and may leave a short comment in the chat. It checks only a
+    // looks at the drawing and may leave a short comment next to the part it's about.
+    // It checks only a
     // changed drawing, one look at a time, and answers that come too late are dropped.
     const WATCH_PAUSE = 1500;
     let watchTimer = null;
@@ -484,7 +517,43 @@
       session++;
       checked = version;
       lastNudge = "";
+      hideNote();
     }
+
+    const note = document.getElementById("note");
+    const noteDot = document.getElementById("note-dot");
+
+    function hideNote() {
+      note.hidden = true;
+      noteDot.hidden = true;
+    }
+
+    // Shows the comment beside the point [px, py] on the board: above it if there's
+    // room, else below, right or left, never over the chat panel or off screen.
+    function showNote(text, px, py) {
+      note.textContent = text;
+      note.hidden = false;
+      noteDot.hidden = false;
+      noteDot.style.left = px + "px";
+      noteDot.style.top = py + "px";
+      const w = note.offsetWidth, h = note.offsetHeight, gap = 14, edge = 8;
+      const c = chat.getBoundingClientRect();
+      const fits = (x, y) =>
+        x >= edge && y >= edge && x + w <= innerWidth - edge && y + h <= innerHeight - edge &&
+        (x + w <= c.left || x >= c.right || y + h <= c.top || y >= c.bottom);
+      const spots = [
+        [px - w / 2, py - h - gap], // above
+        [px - w / 2, py + gap],     // below
+        [px + gap, py - h / 2],     // right
+        [px - w - gap, py - h / 2], // left
+      ];
+      const [x, y] = spots.find(([x, y]) => fits(x, y)) ||
+        [Math.min(Math.max(edge, spots[0][0]), c.left - w - edge), Math.max(edge, spots[0][1])];
+      note.style.left = Math.max(edge, x) + "px";
+      note.style.top = y + "px";
+    }
+
+    note.addEventListener("click", hideNote);
 
     function scheduleWatch() {
       clearTimeout(watchTimer);
@@ -498,15 +567,18 @@
       const seen = version;
       checked = seen;
       try {
+        const image = boardImage();
+        const [w, h] = boardImage.size; // the board area the image covers
         const res = await fetch("/api/watch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: boardImage(), draft: input.value.trim(), previous: lastNudge, history }),
+          body: JSON.stringify({ image, draft: input.value.trim(), previous: lastNudge, history }),
         });
         const data = await res.json();
         if (res.ok && data.comment && mine === session) {
           lastNudge = data.comment;
-          addMessage(data.comment, "bot");
+          if (data.x !== null && data.y !== null) showNote(data.comment, data.x * w, data.y * h);
+          else showNote(data.comment, w / 2, h / 2);
           history.push({ role: "assistant", text: "(while you were drawing) " + data.comment });
         }
       } catch {} // a missed look is fine; the next pause tries again

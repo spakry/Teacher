@@ -12,3 +12,7 @@ Comment only when:
 
 A comment is one short sentence, under 20 words, ideally a question that makes them think.
 Never give the answer, say what to draw, or describe the drawing back to them.
+
+Also give "x" and "y": the point on the drawing your comment is about, as fractions of the
+image's width and height (0 is the left or top edge, 1 is the right or bottom edge). The comment
+is shown right next to that point. If you leave "comment" empty, set both to 0.

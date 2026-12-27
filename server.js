@@ -30,8 +30,13 @@ const CHECK_SCHEMA = JSON.stringify({
 
 const WATCH_SCHEMA = JSON.stringify({
   type: "object",
-  properties: { comment: { type: "string" } },
-  required: ["comment"],
+  properties: {
+    comment: { type: "string" },
+    // Where on the drawing the comment is about, as fractions of its width and height.
+    x: { type: "number" },
+    y: { type: "number" },
+  },
+  required: ["comment", "x", "y"],
   additionalProperties: false,
 });
 
@@ -136,7 +141,9 @@ async function watchDrawing(history, image, draft, previous) {
   const result = await runClaude(transcript(turns, instruction), readPrompt("watch.md"), [
     "--json-schema", WATCH_SCHEMA,
   ]);
-  return { comment: (result.structured_output?.comment || "").trim() };
+  const out = result.structured_output || {};
+  const fraction = (v) => (typeof v === "number" && v >= 0 && v <= 1 ? v : null);
+  return { comment: (out.comment || "").trim(), x: fraction(out.x), y: fraction(out.y) };
 }
 
 // Reads a JSON request body, then sends the JSON that `handle` returns.
