@@ -502,7 +502,8 @@
     }
 
     // Live feedback: each time the student pauses drawing for WATCH_PAUSE ms, the AI
-    // looks at the drawing and may leave a short comment next to the part it's about.
+    // looks at the drawing and may leave a short comment, shown next to the part it's
+    // about and in the chat.
     // It checks only a
     // changed drawing, one look at a time, and answers that come too late are dropped.
     const WATCH_PAUSE = 1500;
@@ -579,6 +580,7 @@
           lastNudge = data.comment;
           if (data.x !== null && data.y !== null) showNote(data.comment, data.x * w, data.y * h);
           else showNote(data.comment, w / 2, h / 2);
+          addMessage(data.comment, "bot"); // and in the chat, so the conversation has it
           history.push({ role: "assistant", text: "(while you were drawing) " + data.comment });
         }
       } catch {} // a missed look is fine; the next pause tries again
@@ -659,7 +661,7 @@
 
     // For testing: fills in the opening answer on every load; press Enter to send it.
     // Set to "" to turn off.
-    const TEST_TOPIC = "Evaporating cloud from toc by goldratt, Walk through an example together so I can understand it.";
+    const TEST_TOPIC = "Evaporating cloud from toc by goldratt. Walk through an example together, and have me draw each part of the cloud on the board as we go.";
     if (TEST_TOPIC) {
       topic.value = TEST_TOPIC;
       topicSend.disabled = false;
