@@ -484,13 +484,15 @@
     const history = [{ role: "assistant", text: "What do you want to learn today?" }];
 
     async function getReply(text, image) {
+      const view = boardView();
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, image, history }),
+        body: JSON.stringify({ message: text, image, history, board: view.view }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Request failed");
+      if (data.sketch && data.sketch.length) drawSketch(data.sketch, view.size);
       history.push({ role: "user", text, image }, { role: "assistant", text: data.reply });
       return data.reply;
     }
@@ -574,7 +576,7 @@
     mic.hidden = !Recognition;
 
     function startListening() {
-      if (!voiceOn || rec || input.disabled || speechSynthesis.speaking) return;
+      if (!voiceOn || rec || input.disabled || talking) return;
       const before = input.value.trim() ? input.value.trimEnd() + " " : "";
       rec = new Recognition();
       rec.continuous = true;
@@ -614,21 +616,153 @@
       mic.classList.remove("listening");
     }
 
-    function speak(text, then) {
-      if (!text || !window.speechSynthesis) return then();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = navigator.language;
-      u.onend = u.onerror = then;
-      speechSynthesis.cancel();
-      speechSynthesis.speak(u);
+    // The best voice installed for the page's language: a Premium or Enhanced Mac voice
+    // (free downloads in System Settings > Accessibility > Spoken Content), then the
+    // browser's own natural voice, then a good standard one. Never a novelty voice.
+    const NOVELTY = /bad news|bahh|bells|boing|bubbles|cellos|wobble|good news|jester|organ|superstar|whisper|zarvox|trinoids|albert|fred|junior|ralph|kathy|grandma|grandpa|rocko|eddy|flo|reed|sandy|shelley/i;
+    function bestVoice() {
+      const lang = navigator.language.toLowerCase(), base = lang.split("-")[0];
+      const voices = speechSynthesis.getVoices().filter((v) => !NOVELTY.test(v.name));
+      const rank = (v) => {
+        const l = v.lang.toLowerCase().replace("_", "-");
+        if (!l.startsWith(base)) return -1;
+        let score = l === lang ? 1 : 0;
+        if (/premium/i.test(v.name)) score += 40;
+        else if (/enhanced|siri/i.test(v.name)) score += 30;
+        else if (/natural|neural|online/i.test(v.name)) score += 25; // Edge's voices
+        else if (/^google/i.test(v.name)) score += 20;
+        else if (/samantha|ava|zoe|allison|susan|daniel|karen|moira/i.test(v.name)) score += 10;
+        return score;
+      };
+      return voices.filter((v) => rank(v) >= 0).sort((a, b) => rank(b) - rank(a))[0] || null;
+    }
+    let voice = null;
+    if (window.speechSynthesis) {
+      voice = bestVoice();
+      speechSynthesis.addEventListener("voiceschanged", () => (voice = bestVoice())); // the list loads late
+    }
+
+    // Kokoro: a natural-sounding voice model that runs on this computer, in a worker so
+    // drawing stays smooth. It downloads (about 90 MB, then cached by the browser) the
+    // first time voice is turned on. Until it's ready, or if it fails, the browser's
+    // voice above is used.
+    const KOKORO_VOICE = "af_heart";
+    const KOKORO_WORKER = `
+      import { KokoroTTS } from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm";
+      let tts, cancelled = 0, queue;
+      // On the graphics chip (WebGPU) it's faster than real time; on the processor it's
+      // slower, which leaves gaps between sentences, so that's only the fallback.
+      const MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
+      const load = async () => {
+        if (navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)) {
+          try { return await KokoroTTS.from_pretrained(MODEL, { dtype: "fp32", device: "webgpu" }); }
+          catch (e) { console.warn("WebGPU voice failed, using the processor:", e); }
+        }
+        return KokoroTTS.from_pretrained(MODEL, { dtype: "q8", device: "wasm" });
+      };
+      queue = load().then((t) => { tts = t; postMessage({ ready: true }); },
+                          (e) => postMessage({ failed: String(e) }));
+      onmessage = ({ data }) => {
+        if (data.cancel) return void (cancelled = data.cancel);
+        // One at a time, in order; parts of a reply that was cut off are skipped.
+        queue = queue.then(async () => {
+          if (!tts || data.run <= cancelled) return postMessage({ id: data.id, skipped: true });
+          try {
+            const a = await tts.generate(data.text, { voice: data.voice });
+            postMessage({ id: data.id, audio: a.audio, rate: a.sampling_rate }, [a.audio.buffer]);
+          } catch (e) { postMessage({ id: data.id, error: String(e) }); }
+        });
+      };`;
+    let kokoro = null, kokoroReady = false, kokoroJob = 0;
+    const kokoroJobs = new Map();
+
+    function loadKokoro() {
+      if (kokoro) return;
+      const url = URL.createObjectURL(new Blob([KOKORO_WORKER], { type: "text/javascript" }));
+      kokoro = new Worker(url, { type: "module" });
+      kokoro.onmessage = ({ data }) => {
+        if (data.ready) kokoroReady = true;
+        else if (data.failed) console.warn("Natural voice unavailable, using the browser's:", data.failed);
+        else { kokoroJobs.get(data.id)?.(data); kokoroJobs.delete(data.id); }
+      };
+      kokoro.onerror = (e) => console.warn("Natural voice unavailable, using the browser's:", e.message);
+    }
+
+    const synthesize = (text, run) => new Promise((resolve) => {
+      const id = ++kokoroJob;
+      kokoroJobs.set(id, resolve);
+      kokoro.postMessage({ id, run, text, voice: KOKORO_VOICE });
+    });
+
+    let audio = null;     // an AudioContext, made when voice is turned on (a click or key)
+    let playing = null;   // the sound playing now
+    let speakRun = 1;     // goes up with each reply read, or cut off
+    let talking = false;  // reading a reply aloud
+
+    function play(samples, rate) {
+      return new Promise((resolve) => {
+        const buffer = audio.createBuffer(1, samples.length, rate);
+        buffer.copyToChannel(samples, 0);
+        playing = audio.createBufferSource();
+        playing.buffer = buffer;
+        playing.connect(audio.destination);
+        playing.onended = () => { playing = null; resolve(); };
+        playing.start();
+      });
+    }
+
+    // Reads the reply aloud a sentence at a time, then calls `then`. Kokoro makes the
+    // next sentence while the one before plays.
+    async function speak(text, then) {
+      const parts = ((text || "").replace(/[*_`#>]+/g, "").match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [])
+        .map((p) => p.trim()).filter(Boolean);
+      if (!parts.length) return then();
+      stopSpeaking();
+      const run = speakRun;
+      talking = true;
+      const done = () => { if (run === speakRun) { talking = false; then(); } };
+      if (!kokoroReady || !audio) return speakWithBrowser(parts, done);
+      const sounds = parts.map((p) => synthesize(p, run));
+      for (const sound of sounds) {
+        const s = await sound;
+        if (run !== speakRun) return;
+        if (s.audio) await play(s.audio, s.rate);
+        if (run !== speakRun) return;
+      }
+      done();
+    }
+
+    function speakWithBrowser(parts, done) {
+      if (!window.speechSynthesis) return done();
+      parts.forEach((part, i) => {
+        const u = new SpeechSynthesisUtterance(part);
+        if (voice) u.voice = voice;
+        u.lang = voice ? voice.lang : navigator.language;
+        u.rate = 1.05;
+        if (i === parts.length - 1) u.onend = done;
+        u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") done(); };
+        speechSynthesis.speak(u);
+      });
+    }
+
+    function stopSpeaking() {
+      speakRun++;
+      talking = false;
+      if (kokoro) kokoro.postMessage({ cancel: speakRun - 1 });
+      if (playing) { playing.onended = null; playing.stop(); playing = null; }
+      if (window.speechSynthesis) speechSynthesis.cancel();
     }
 
     function setVoice(on) {
       voiceOn = on;
       mic.setAttribute("aria-pressed", on);
       input.placeholder = on ? "Listening... just talk" : "Type a message...";
-      if (on) startListening();
-      else { stopListening(); speechSynthesis.cancel(); }
+      if (on) {
+        audio = audio || new AudioContext(); // made here, in a click or key press, so it may play
+        audio.resume();
+        loadKokoro();
+        startListening();
+      } else { stopListening(); stopSpeaking(); }
     }
 
     mic.addEventListener("click", () => setVoice(!voiceOn));
@@ -659,6 +793,9 @@
     const FONT = '20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
     const LINE_HEIGHT = 26;
 
+    const INK = "#1f1f1f";
+    const TEACHER_INK = "#2f6fdb"; // the teacher's sketches are blue
+
     function setPen(c, width) {
       c.lineWidth = width;
       c.lineCap = c.lineJoin = "round";
@@ -668,6 +805,7 @@
     function drawStrokes(c) {
       for (const points of strokes) {
         c.globalAlpha = doomed.has(points) && c === ctx ? 0.2 : 1; // lines about to be erased fade
+        c.strokeStyle = points.teacher ? TEACHER_INK : INK;
         c.beginPath();
         c.moveTo(...points[0]);
         for (const p of points) c.lineTo(...p); // a single point leaves a dot
@@ -675,9 +813,9 @@
       }
       c.globalAlpha = 1;
       c.font = FONT;
-      c.fillStyle = "#1f1f1f";
       c.textBaseline = "top";
       for (const t of texts) {
+        c.fillStyle = t.teacher ? TEACHER_INK : INK;
         t.text.split("\n").forEach((line, i) => c.fillText(line, t.x, t.y + 3 + i * LINE_HEIGHT));
       }
     }
@@ -731,6 +869,122 @@
       document.getElementById("pad-hint").hidden = !isEmpty();
       document.getElementById("pad-clear").hidden = isEmpty();
       autoResize();
+    }
+
+    // Where the chat panel sits once the board is open (it fills the window before that),
+    // matching the .board #chat CSS.
+    function chatPanelRect() {
+      if (!board.hidden) return chat.getBoundingClientRect();
+      const w = Math.min(360, innerWidth - 32), h = Math.min(560, innerHeight * 0.6);
+      return { left: innerWidth - 16 - w, top: 16, right: innerWidth - 16, bottom: 16 + h };
+    }
+
+    function toolsRect() {
+      const r = document.getElementById("tools").getBoundingClientRect();
+      return r.width ? r : { left: 16, top: 16, right: 16 + 132, bottom: 16 + 48 };
+    }
+
+    // What the teacher sees of the board: its image (unless empty), its size, and the
+    // parts the chat and toolbar cover, as fractions. `size` maps the sketch back.
+    function boardView() {
+      const image = isEmpty() ? null : boardImage();
+      const [w, h] = image ? boardImage.size : [innerWidth, innerHeight];
+      const frac = (r) => [r.left / w, r.top / h, r.right / w, r.bottom / h].map((v) => Math.round(v * 100) / 100);
+      return {
+        size: [w, h],
+        view: { image, width: w, height: h, covered: [frac(chatPanelRect()), frac(toolsRect())] },
+      };
+    }
+
+    // Splits a label into lines no wider than `max` pixels.
+    function wrapLabel(label, max) {
+      ctx.font = FONT;
+      const lines = [];
+      for (const word of label.split(/\s+/).filter(Boolean)) {
+        const line = lines.length ? lines[lines.length - 1] + " " + word : word;
+        if (lines.length && ctx.measureText(line).width <= max) lines[lines.length - 1] = line;
+        else lines.push(word);
+      }
+      return lines.join("\n");
+    }
+
+    // Turns the teacher's shapes (positions as fractions of a w x h board) into strokes
+    // and text boxes in window pixels.
+    function sketchItems(sketch, w, h) {
+      const items = [];
+      const stroke = (pts) => items.push({ stroke: Object.assign(pts, { teacher: true }) });
+      const label = (text, cx, cy, max) => {
+        text = wrapLabel(text.trim(), max);
+        if (!text) return;
+        const [tw, th] = textSize({ text });
+        items.push({ text: { x: cx - tw / 2, y: cy - th / 2, text, teacher: true } });
+      };
+      for (const s of sketch) {
+        const x1 = s.x1 * w, y1 = s.y1 * h, x2 = s.x2 * w, y2 = s.y2 * h;
+        const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+        if (s.shape === "box") {
+          stroke([[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]]);
+          label(s.label, cx, cy, Math.max(60, Math.abs(x2 - x1) - 16));
+        } else if (s.shape === "circle") {
+          const rx = Math.abs(x2 - x1) / 2, ry = Math.abs(y2 - y1) / 2;
+          const pts = [];
+          for (let i = 0; i <= 48; i++) pts.push([cx + rx * Math.cos((i / 48) * 2 * Math.PI), cy + ry * Math.sin((i / 48) * 2 * Math.PI)]);
+          stroke(pts);
+          label(s.label, cx, cy, Math.max(60, rx * 1.4));
+        } else if (s.shape === "line" || s.shape === "arrow") {
+          const pts = [[x1, y1], [x2, y2]];
+          if (s.shape === "arrow") {
+            const a = Math.atan2(y2 - y1, x2 - x1), head = 14;
+            pts.push([x2 - head * Math.cos(a - 0.45), y2 - head * Math.sin(a - 0.45)], [x2, y2],
+                     [x2 - head * Math.cos(a + 0.45), y2 - head * Math.sin(a + 0.45)]);
+          }
+          stroke(pts);
+          // The label sits beside the middle: to the right of a steep line, above a flat one.
+          const text = wrapLabel(s.label.trim(), 160);
+          if (text) {
+            const [tw, th] = textSize({ text });
+            const steep = Math.abs(y2 - y1) > Math.abs(x2 - x1);
+            items.push({ text: { x: steep ? cx + 14 : cx - tw / 2, y: steep ? cy - th / 2 : cy - th - 8, text, teacher: true } });
+          }
+        } else if (s.shape === "text") {
+          const text = wrapLabel(s.label.trim(), 260);
+          if (text) items.push({ text: { x: x1, y: y1, text, teacher: true } });
+        }
+      }
+      return items;
+    }
+
+    // Draws the teacher's sketch onto the board one shape at a time, like someone
+    // drawing. If it lands under the chat panel, it is moved left, out from under it.
+    async function drawSketch(sketch, [w, h]) {
+      const items = sketchItems(sketch, w, h);
+      if (!items.length) return;
+      const xs = [];
+      for (const it of items) {
+        if (it.stroke) for (const [x] of it.stroke) xs.push(x);
+        else xs.push(it.text.x, it.text.x + textSize(it.text)[0]);
+      }
+      const panel = chatPanelRect();
+      const ys = items.flatMap((it) => (it.stroke ? it.stroke.map((p) => p[1]) : [it.text.y]));
+      const overlaps = Math.max(...xs) > panel.left - 12 && Math.min(...ys) < panel.bottom;
+      const dx = overlaps ? Math.max(16 - Math.min(...xs), panel.left - 24 - Math.max(...xs)) : 0;
+      for (const it of items) {
+        if (it.stroke) it.stroke.forEach((p) => (p[0] += dx));
+        else it.text.x += dx;
+      }
+      for (const it of items) {
+        if (it.stroke) strokes.push(it.stroke);
+        else texts.push(it.text);
+        // The teacher's own sketch isn't news to send back, or to comment on; anything the
+        // student drew meanwhile still is.
+        const wasSent = version === sent, wasChecked = version === checked;
+        fitBoard();
+        changed();
+        if (wasSent) sent = version;
+        if (wasChecked) checked = version;
+        autoResize(); // Send stays off when only the teacher's sketch is new
+        await wait(140);
+      }
     }
 
     function clearPad() {

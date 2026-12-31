@@ -6,7 +6,8 @@
 //
 // Each message goes through two steps:
 //   1. Check (check.md): is the question precise? If not, reply with clarifying questions.
-//   2. Answer (prompt.md + feedback.md): only runs once the question is precise.
+//   2. Answer (prompt.md + feedback.md): only runs once the question is precise. It
+//      sees the whole board, and can sketch on it as well as reply.
 // While the student draws, each pause gets a live look (watch.md): a short nudge, or nothing.
 // These files are re-read on every message, so you can edit them while it runs.
 
@@ -37,6 +38,33 @@ const WATCH_SCHEMA = JSON.stringify({
     y: { type: "number" },
   },
   required: ["comment", "x", "y"],
+  additionalProperties: false,
+});
+
+// The answer step: the reply, plus anything the teacher sketches on the board.
+// Positions are fractions of the board's width and height.
+const ANSWER_SCHEMA = JSON.stringify({
+  type: "object",
+  properties: {
+    reply: { type: "string" },
+    sketch: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          shape: { type: "string", enum: ["box", "circle", "line", "arrow", "text"] },
+          x1: { type: "number" },
+          y1: { type: "number" },
+          x2: { type: "number" },
+          y2: { type: "number" },
+          label: { type: "string" },
+        },
+        required: ["shape", "x1", "y1", "x2", "y2", "label"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["reply", "sketch"],
   additionalProperties: false,
 });
 
@@ -91,8 +119,9 @@ function runClaude(content, systemPrompt, extraArgs = []) {
 const DRAWING = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/;
 
 // Turns the chat into a transcript for Claude to read, with each drawing placed
-// right after the message it came with. Ends with `instruction`.
-function transcript(turns, instruction) {
+// right after the message it came with. Ends with `instruction`. With `board`, the
+// whole whiteboard as it is now comes just before the instruction.
+function transcript(turns, instruction, board) {
   const blocks = [];
   let text = "Conversation so far:";
   for (const m of turns) {
@@ -106,11 +135,37 @@ function transcript(turns, instruction) {
       text = "";
     }
   }
+  if (board) text += "\n\n" + describeBoard(board, turns, blocks);
   blocks.push({ type: "text", text: text + "\n\n" + instruction });
   return blocks;
 }
 
-async function handleMessage(history, message, image) {
+// The board as the teacher needs it to sketch: what is on it, its size, and the
+// parts the chat panel and toolbar cover. May add the board's image to `blocks`.
+function describeBoard(board, turns, blocks) {
+  const w = Math.round(Number(board.width)) || 0;
+  const h = Math.round(Number(board.height)) || 0;
+  let text = `The shared whiteboard is ${w} x ${h} pixels.`;
+  const covered = Array.isArray(board.covered) ? board.covered : [];
+  const areas = covered
+    .filter((r) => Array.isArray(r) && r.length === 4 && r.every((v) => typeof v === "number"))
+    .map(([l, t, r, b]) => `x ${l.toFixed(2)}-${r.toFixed(2)}, y ${t.toFixed(2)}-${b.toFixed(2)}`);
+  if (areas.length) text += ` These areas are covered by the chat panel and toolbar, so never sketch there: ${areas.join("; ")}.`;
+  const image = typeof board.image === "string" && DRAWING.exec(board.image);
+  const latest = turns[turns.length - 1];
+  if (latest && latest.image) {
+    text += " The student's latest drawing above is the whole board right now. Your own sketches on it are blue.";
+  } else if (image) {
+    blocks.push({ type: "text", text: text + " Here is the whole board right now; your own sketches on it are blue:" });
+    blocks.push({ type: "image", source: { type: "base64", media_type: "image/png", data: image[1] } });
+    text = "";
+  } else {
+    text += " It is empty.";
+  }
+  return text;
+}
+
+async function handleMessage(history, message, image, board) {
   const turns = [...history, { role: "user", text: message, image }];
 
   // Step 1: is the question precise enough?
@@ -125,10 +180,24 @@ async function handleMessage(history, message, image) {
 
   // Step 2: answer it.
   const answer = await runClaude(
-    transcript(turns, "Reply to the student's latest message."),
-    teacherPrompt()
+    transcript(turns, "Reply to the student's latest message.", board),
+    teacherPrompt(),
+    ["--json-schema", ANSWER_SCHEMA]
   );
-  return { reply: answer.result, clarifying: false };
+  const out = answer.structured_output;
+  if (!out) return { reply: answer.result, sketch: [], clarifying: false };
+  return { reply: out.reply, sketch: cleanSketch(out.sketch), clarifying: false };
+}
+
+// Keeps only well-formed shapes, with positions clamped to the board.
+function cleanSketch(sketch) {
+  if (!Array.isArray(sketch)) return [];
+  const f = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+  return sketch
+    .filter((s) => s && ["box", "circle", "line", "arrow", "text"].includes(s.shape))
+    .filter((s) => s.shape !== "text" || String(s.label || "").trim())
+    .slice(0, 20)
+    .map((s) => ({ shape: s.shape, x1: f(s.x1), y1: f(s.y1), x2: f(s.x2), y2: f(s.y2), label: String(s.label || "").slice(0, 80) }));
 }
 
 // Looks at a drawing the student hasn't sent yet. Returns a short nudge, or "".
@@ -188,12 +257,13 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === "POST" && req.url === "/api/chat") {
-    return jsonRoute(req, res, async ({ message = "", image, history = [] }) => {
+    return jsonRoute(req, res, async ({ message = "", image, history = [], board }) => {
       const hasImage = typeof image === "string" && DRAWING.test(image);
       if (typeof message !== "string" || !(message.trim() || hasImage) || !Array.isArray(history)) {
         return { status: 400, body: { error: "message (string) or image, and history (array), are required" } };
       }
-      return { body: await handleMessage(history, message, hasImage ? image : undefined) };
+      const view = board && typeof board === "object" ? board : undefined;
+      return { body: await handleMessage(history, message, hasImage ? image : undefined, view) };
     });
   }
 
